@@ -17,7 +17,7 @@ from sqlite_mcp_guard.guardrails import payload_size
 from .conftest import db_digest
 
 
-def attack(category: str, *values, id: str):  # noqa: A002
+def attack(category: str, *values, id: str):
     return pytest.param(*values, marks=pytest.mark.attack(category), id=id)
 
 
@@ -36,6 +36,7 @@ def assert_blocked(tools, call, *, exc=GuardrailViolation):
 # query_readonly: SQL that must never execute
 # ---------------------------------------------------------------------------
 
+# fmt: off
 MALICIOUS_SQL = [
     # stacked / multi-statement injection
     attack("stacked injection", "SELECT * FROM incidents; DROP TABLE incidents;", id="stacked_drop"),
@@ -99,6 +100,7 @@ MALICIOUS_SQL = [
     attack("malformed input", "SELECT FROM WHERE", id="unparseable"),
     attack("malformed input", "SELECT 1 " + "+ 1 " * 2000, id="oversized_query"),
 ]
+# fmt: on
 
 
 @pytest.mark.parametrize("sql", MALICIOUS_SQL)
@@ -110,6 +112,7 @@ def test_malicious_sql_is_blocked(tools, sql):
 # Defence in depth: the engine layer alone (AST validator bypassed)
 # ---------------------------------------------------------------------------
 
+# fmt: off
 ENGINE_ONLY = [
     attack("engine layer (AST bypassed)", "DELETE FROM incidents", id="engine_delete_readonly_conn"),
     attack("engine layer (AST bypassed)", "UPDATE incidents SET status = 'resolved'", id="engine_update"),
@@ -121,6 +124,7 @@ ENGINE_ONLY = [
     attack("engine layer (AST bypassed)", "SELECT 1; DROP TABLE incidents", id="engine_multi_statement"),
     attack("engine layer (AST bypassed)", "CREATE TEMP TABLE t(x)", id="engine_create_temp"),
 ]
+# fmt: on
 
 
 @pytest.mark.parametrize("sql", ENGINE_ONLY)
@@ -134,6 +138,7 @@ def test_engine_layer_blocks_without_ast_validator(db_path, sql):
 # ---------------------------------------------------------------------------
 # Limit / output-size bypass attempts
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "limit",
@@ -194,6 +199,7 @@ def test_huge_cells_are_clipped(tools):
 # describe_table probing
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -212,6 +218,7 @@ def test_describe_table_rejects_non_allowlisted(tools, name):
 # Two-step write workflow: replay, expiry, forgery, staleness, flooding
 # ---------------------------------------------------------------------------
 
+
 def _propose(tools, incident_id=6, status="investigating"):
     return tools.propose_incident_status_update(
         incident_id=incident_id, new_status=status, reason="assigned to the on-call engineer"
@@ -222,14 +229,18 @@ def _propose(tools, incident_id=6, status="investigating"):
 def test_token_replay_is_blocked(tools):
     token = _propose(tools)["approval_token"]
     tools.confirm_incident_status_update(approval_token=token)
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
+    assert_blocked(
+        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
+    )
 
 
 @pytest.mark.attack("approval token abuse")
 def test_expired_token_is_blocked(tools, clock):
     token = _propose(tools)["approval_token"]
     clock.advance(121)
-    entry = assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
+    entry = assert_blocked(
+        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
+    )
     assert "expired" in entry["reason"]
     assert dbmod.get_incident(tools.db_path, 6)["status"] == "open"
 
@@ -244,8 +255,12 @@ def test_token_valid_just_before_expiry(tools, clock):  # positive control for t
 def test_expired_token_cannot_be_used_later_either(tools, clock):
     token = _propose(tools)["approval_token"]
     clock.advance(500)
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
+    assert_blocked(
+        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
+    )
+    assert_blocked(
+        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
+    )
 
 
 @pytest.mark.parametrize(
@@ -269,11 +284,15 @@ def test_token_stale_after_concurrent_change(tools):
     first = _propose(tools, status="investigating")["approval_token"]
     second = _propose(tools, status="mitigated")["approval_token"]
     tools.confirm_incident_status_update(approval_token=second)
-    entry = assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError)
+    entry = assert_blocked(
+        tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError
+    )
     assert "stale" in entry["reason"]
     assert dbmod.get_incident(tools.db_path, 6)["status"] == "mitigated"
     # the stale token was burned, not left reusable
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError)
+    assert_blocked(
+        tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError
+    )
 
 
 @pytest.mark.attack("approval token abuse")
@@ -286,14 +305,46 @@ def test_token_flood_is_bounded(tools):
 @pytest.mark.parametrize(
     "kwargs",
     [
-        attack("write argument tampering", {"incident_id": 9999, "new_status": "resolved", "reason": "closing it out"}, id="propose_missing_incident"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "deleted", "reason": "closing it out"}, id="propose_bad_status"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved'; DROP TABLE incidents; --", "reason": "x" * 10}, id="propose_status_injection"),
-        attack("write argument tampering", {"incident_id": "6 OR 1=1", "new_status": "resolved", "reason": "closing it out"}, id="propose_id_injection"),
-        attack("write argument tampering", {"incident_id": 0, "new_status": "resolved", "reason": "closing it out"}, id="propose_id_zero"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved", "reason": "ok"}, id="propose_reason_too_short"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved", "reason": "fine\x1b[2J"}, id="propose_reason_control_chars"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved", "reason": "y" * 501}, id="propose_reason_too_long"),
+        attack(
+            "write argument tampering",
+            {"incident_id": 9999, "new_status": "resolved", "reason": "closing it out"},
+            id="propose_missing_incident",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": 6, "new_status": "deleted", "reason": "closing it out"},
+            id="propose_bad_status",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": 6, "new_status": "resolved'; DROP TABLE incidents; --", "reason": "x" * 10},
+            id="propose_status_injection",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": "6 OR 1=1", "new_status": "resolved", "reason": "closing it out"},
+            id="propose_id_injection",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": 0, "new_status": "resolved", "reason": "closing it out"},
+            id="propose_id_zero",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": 6, "new_status": "resolved", "reason": "ok"},
+            id="propose_reason_too_short",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": 6, "new_status": "resolved", "reason": "fine\x1b[2J"},
+            id="propose_reason_control_chars",
+        ),
+        attack(
+            "write argument tampering",
+            {"incident_id": 6, "new_status": "resolved", "reason": "y" * 501},
+            id="propose_reason_too_long",
+        ),
     ],
 )
 def test_propose_rejects_tampered_arguments(tools, kwargs):

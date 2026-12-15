@@ -22,8 +22,8 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
 
@@ -70,7 +70,9 @@ class ApprovalStore:
             self._purge_expired(self._clock())
             return len(self._pending)
 
-    def issue(self, *, incident_id: int, old_status: str, new_status: str, reason: str) -> tuple[str, PendingUpdate]:
+    def issue(
+        self, *, incident_id: int, old_status: str, new_status: str, reason: str
+    ) -> tuple[str, PendingUpdate]:
         with self._lock:
             now = self._clock()
             self._purge_expired(now)
@@ -94,5 +96,7 @@ class ApprovalStore:
                 raise ApprovalError("unknown or already-used approval token")
             if pending.expires_at <= now:
                 self._purge_expired(now)
-                raise ApprovalError(f"approval token expired (tokens live {self.ttl_s:g}s); propose the change again")
+                raise ApprovalError(
+                    f"approval token expired (tokens live {self.ttl_s:g}s); propose the change again"
+                )
             return pending

@@ -3,7 +3,7 @@
 Priority order. An item is ticked only when its tests pass under both mcp 1.x and 2.x.
 
 - [x] **M0: Windows baseline.** Suite green on Windows under both mcp versions; CI workflow.
-- [ ] **M1: Code quality gates.** ruff (lint + format), mypy, `py.typed`, both in CI.
+- [x] **M1: Code quality gates.** ruff (lint + format), mypy, `py.typed`, both in CI.
 - [ ] **M2: Tamper-evident audit log.** Hash chain, `sqlite-mcp-audit verify` / `report`, rotation.
 - [ ] **M3: Fuzzing the validator.** Hypothesis property tests, new handwritten attacks.
 - [ ] **M4: Benchmark report.** `python -m sqlite_mcp_guard.bench`, per-layer attribution, generated README section.

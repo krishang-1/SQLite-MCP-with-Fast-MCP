@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -101,15 +102,15 @@ class GuardedTools:
         return {"tables": tables, "row_count": len(tables)}
 
     @audited("describe_table")
-    def describe_table(self, *, table_name: Any) -> dict[str, Any]:
-        args = DescribeTableArgs(table_name=table_name)
+    def describe_table(self, *, table_name: object) -> dict[str, Any]:
+        args = DescribeTableArgs.model_validate({"table_name": table_name})
         info = self._catalog[args.table_name].as_dict()
         info["row_count"] = len(info["columns"])  # rows of metadata returned (for the audit log)
         return info
 
     @audited("query_readonly")
-    def query_readonly(self, *, sql: Any, limit: Any = 25) -> dict[str, Any]:
-        args = QueryArgs(sql=sql, limit=limit)
+    def query_readonly(self, *, sql: object, limit: object = 25) -> dict[str, Any]:
+        args = QueryArgs.model_validate({"sql": sql, "limit": limit})
         query = validate_select(args.sql, max_chars=self.settings.max_sql_chars)
         effective = min(args.limit, self.settings.max_rows)
         columns, rows, more = db.read_query(
@@ -132,13 +133,19 @@ class GuardedTools:
     # ----------------------------------------------------------------- writes
 
     @audited("propose_incident_status_update")
-    def propose_incident_status_update(self, *, incident_id: Any, new_status: Any, reason: Any) -> dict[str, Any]:
-        args = ProposeStatusArgs(incident_id=incident_id, new_status=new_status, reason=reason)
+    def propose_incident_status_update(
+        self, *, incident_id: object, new_status: object, reason: object
+    ) -> dict[str, Any]:
+        args = ProposeStatusArgs.model_validate(
+            {"incident_id": incident_id, "new_status": new_status, "reason": reason}
+        )
         incident = db.get_incident(self.db_path, args.incident_id)
         if incident is None:
             raise GuardrailViolation(f"incident {args.incident_id} does not exist")
         if incident["status"] == args.new_status:
-            raise GuardrailViolation(f"incident {args.incident_id} is already '{args.new_status}'; nothing to change")
+            raise GuardrailViolation(
+                f"incident {args.incident_id} is already '{args.new_status}'; nothing to change"
+            )
 
         token, pending = self.approvals.issue(
             incident_id=args.incident_id,
@@ -152,7 +159,9 @@ class GuardedTools:
             "incident": incident,
             "diff": {"field": "incidents.status", "old": incident["status"], "new": args.new_status},
             "side_effects": [
-                "incidents.resolved_at set to now" if args.new_status == "resolved" else "incidents.resolved_at cleared",
+                "incidents.resolved_at set to now"
+                if args.new_status == "resolved"
+                else "incidents.resolved_at cleared",
                 "one row appended to incident_audit_notes",
             ],
             "reason": args.reason,
@@ -164,13 +173,16 @@ class GuardedTools:
                 f"in their own message. The token is single-use and expires in {ttl} seconds."
             ),
             "row_count": 0,
-            "_audit": {"token_fp": fingerprint(token), "diff": f"{pending.old_status}->{pending.new_status}",
-                       "incident_id": args.incident_id},
+            "_audit": {
+                "token_fp": fingerprint(token),
+                "diff": f"{pending.old_status}->{pending.new_status}",
+                "incident_id": args.incident_id,
+            },
         }
 
     @audited("confirm_incident_status_update", redact=_redact_token)
-    def confirm_incident_status_update(self, *, approval_token: Any) -> dict[str, Any]:
-        args = ConfirmArgs(approval_token=approval_token)
+    def confirm_incident_status_update(self, *, approval_token: object) -> dict[str, Any]:
+        args = ConfirmArgs.model_validate({"approval_token": approval_token})
         pending = self.approvals.consume(args.approval_token)  # single-use: removed before the write
         result = db.apply_status_update(
             self.db_path,
@@ -183,9 +195,11 @@ class GuardedTools:
             "status": "committed",
             **result,
             "row_count": 1,
-            "_audit": {"mutation": f"incidents[{pending.incident_id}].status "
-                                   f"{pending.old_status}->{pending.new_status}",
-                       "audit_note_id": result["audit_note_id"]},
+            "_audit": {
+                "mutation": f"incidents[{pending.incident_id}].status "
+                f"{pending.old_status}->{pending.new_status}",
+                "audit_note_id": result["audit_note_id"],
+            },
         }
 
     # -------------------------------------------------------------- resources

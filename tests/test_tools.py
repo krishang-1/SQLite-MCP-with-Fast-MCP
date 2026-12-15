@@ -15,8 +15,8 @@ from sqlite_mcp_guard.seed import seed_database
 
 from .conftest import db_digest
 
-
 # ------------------------------------------------------------------ catalog
+
 
 def test_list_tables_returns_only_allowlist(tools):
     result = tools.list_tables()
@@ -29,8 +29,17 @@ def test_list_tables_returns_only_allowlist(tools):
 def test_describe_table_reports_columns_and_constraints(tools):
     info = tools.describe_table(table_name="incidents")
     cols = {c["name"]: c for c in info["columns"]}
-    assert set(cols) == {"incident_id", "service_id", "deployment_id", "severity", "status", "title",
-                         "summary", "created_at", "resolved_at"}
+    assert set(cols) == {
+        "incident_id",
+        "service_id",
+        "deployment_id",
+        "severity",
+        "status",
+        "title",
+        "summary",
+        "created_at",
+        "resolved_at",
+    }
     assert cols["incident_id"]["primary_key"] is True
     assert cols["title"]["not_null"] is True
     assert {"column": "service_id", "references": "services(service_id)"} in info["foreign_keys"]
@@ -38,6 +47,7 @@ def test_describe_table_reports_columns_and_constraints(tools):
 
 
 # --------------------------------------------------------------------- reads
+
 
 def test_join_query_with_order_by(tools):
     sql = """
@@ -92,6 +102,7 @@ def test_default_limit_is_25(tools):
 
 # ----------------------------------------------------------------- resources
 
+
 def test_schema_resource_only_exposes_allowlisted_ddl(tools):
     text = tools.schema_resource()["text"]
     for table in ALLOWED_TABLES:
@@ -106,6 +117,7 @@ def test_policy_resource_explains_caps_and_workflow(tools):
 
 
 # -------------------------------------------------------------- two-step write
+
 
 def test_two_step_write_happy_path(tools):
     before = db_digest(tools.db_path)
@@ -123,9 +135,11 @@ def test_two_step_write_happy_path(tools):
 
     with closing(sqlite3.connect(tools.db_path)) as conn:
         status, resolved_at = conn.execute(
-            "SELECT status, resolved_at FROM incidents WHERE incident_id = 6").fetchone()
-        note = conn.execute("SELECT author, note FROM incident_audit_notes WHERE note_id = ?",
-                            (committed["audit_note_id"],)).fetchone()
+            "SELECT status, resolved_at FROM incidents WHERE incident_id = 6"
+        ).fetchone()
+        note = conn.execute(
+            "SELECT author, note FROM incident_audit_notes WHERE note_id = ?", (committed["audit_note_id"],)
+        ).fetchone()
     assert status == "resolved" and resolved_at is not None
     assert note[0] == "mcp-assistant (user-approved)"
     assert "open -> resolved" in note[1] and "WH-07 counts reconciled" in note[1]
@@ -133,11 +147,14 @@ def test_two_step_write_happy_path(tools):
 
 def test_reopening_clears_resolved_at(tools):
     token = tools.propose_incident_status_update(
-        incident_id=1, new_status="investigating", reason="customer reports recurrence")["approval_token"]
+        incident_id=1, new_status="investigating", reason="customer reports recurrence"
+    )["approval_token"]
     tools.confirm_incident_status_update(approval_token=token)
     with closing(sqlite3.connect(tools.db_path)) as conn:
         assert conn.execute("SELECT status, resolved_at FROM incidents WHERE incident_id = 1").fetchone() == (
-            "investigating", None)
+            "investigating",
+            None,
+        )
 
 
 def test_propose_noop_transition_is_refused(tools):
@@ -146,6 +163,7 @@ def test_propose_noop_transition_is_refused(tools):
 
 
 # ----------------------------------------------------------------- audit log
+
 
 def test_every_call_is_audited_with_required_fields(tools):
     tools.list_tables()
@@ -172,7 +190,8 @@ def test_audit_log_is_valid_jsonl(tools):
 
 def test_approval_tokens_never_appear_in_audit_log(tools):
     token = tools.propose_incident_status_update(
-        incident_id=5, new_status="mitigated", reason="idempotency keys deployed")["approval_token"]
+        incident_id=5, new_status="mitigated", reason="idempotency keys deployed"
+    )["approval_token"]
     tools.confirm_incident_status_update(approval_token=token)
     raw = tools.audit.path.read_text(encoding="utf-8")
     assert token not in raw
@@ -190,6 +209,7 @@ def test_internal_errors_are_opaque_to_the_model(tools):
 
 
 # -------------------------------------------------------------------- seeding
+
 
 def test_seed_is_idempotent_and_resets_state(tmp_path):
     path = tmp_path / "x.db"

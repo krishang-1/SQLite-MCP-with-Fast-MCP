@@ -26,8 +26,11 @@ def _attr(obj, *names):
 
 
 def _payload(result) -> dict:
-    structured = _attr(result, "structuredContent", "structured_content") if (
-        hasattr(result, "structuredContent") or hasattr(result, "structured_content")) else None
+    structured = (
+        _attr(result, "structuredContent", "structured_content")
+        if (hasattr(result, "structuredContent") or hasattr(result, "structured_content"))
+        else None
+    )
     if isinstance(structured, dict) and structured:
         return structured.get("result", structured) if set(structured) == {"result"} else structured
     return json.loads(result.content[0].text)
@@ -37,30 +40,32 @@ async def _session_run(db_path, audit_path):
     env = {**os.environ, "SQLITE_MCP_DB_PATH": str(db_path), "SQLITE_MCP_AUDIT_PATH": str(audit_path)}
     params = StdioServerParameters(command=sys.executable, args=["-m", "sqlite_mcp_guard"], env=env)
     out: dict = {}
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
 
-            tools = {t.name: t for t in (await session.list_tools()).tools}
-            out["tools"] = tools
-            resources = await session.list_resources()
-            out["resources"] = {str(r.uri) for r in resources.resources}
-            schema = await session.read_resource("db://schema")
-            out["schema_text"] = schema.contents[0].text
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        out["tools"] = tools
+        resources = await session.list_resources()
+        out["resources"] = {str(r.uri) for r in resources.resources}
+        schema = await session.read_resource("db://schema")
+        out["schema_text"] = schema.contents[0].text
 
-            ok = await session.call_tool("query_readonly", {"sql": "SELECT name FROM services ORDER BY name", "limit": 3})
-            out["ok"] = ok
-            out["blocked"] = await session.call_tool(
-                "query_readonly", {"sql": "SELECT * FROM incidents; DROP TABLE incidents;"})
-            out["too_many"] = await session.call_tool("query_readonly", {"sql": "SELECT 1", "limit": 5000})
+        ok = await session.call_tool(
+            "query_readonly", {"sql": "SELECT name FROM services ORDER BY name", "limit": 3}
+        )
+        out["ok"] = ok
+        out["blocked"] = await session.call_tool(
+            "query_readonly", {"sql": "SELECT * FROM incidents; DROP TABLE incidents;"}
+        )
+        out["too_many"] = await session.call_tool("query_readonly", {"sql": "SELECT 1", "limit": 5000})
 
-            proposal = await session.call_tool(
-                "propose_incident_status_update",
-                {"incident_id": 8, "new_status": "investigating", "reason": "data team picked it up"},
-            )
-            token = _payload(proposal)["approval_token"]
-            out["commit"] = await session.call_tool("confirm_incident_status_update", {"approval_token": token})
-            out["replay"] = await session.call_tool("confirm_incident_status_update", {"approval_token": token})
+        proposal = await session.call_tool(
+            "propose_incident_status_update",
+            {"incident_id": 8, "new_status": "investigating", "reason": "data team picked it up"},
+        )
+        token = _payload(proposal)["approval_token"]
+        out["commit"] = await session.call_tool("confirm_incident_status_update", {"approval_token": token})
+        out["replay"] = await session.call_tool("confirm_incident_status_update", {"approval_token": token})
     return out
 
 
@@ -78,8 +83,11 @@ def session_results(tmp_path_factory):
 
 def test_tools_and_resources_are_registered(session_results):
     assert set(session_results["tools"]) == {
-        "list_tables", "describe_table", "query_readonly",
-        "propose_incident_status_update", "confirm_incident_status_update",
+        "list_tables",
+        "describe_table",
+        "query_readonly",
+        "propose_incident_status_update",
+        "confirm_incident_status_update",
     }
     assert session_results["resources"] == {"db://schema", "db://guardrails-policy"}
     assert "CREATE TABLE incidents" in session_results["schema_text"]
@@ -89,7 +97,9 @@ def test_tool_schemas_advertise_constraints_and_annotations(session_results):
     tools = session_results["tools"]
     limit = _attr(tools["query_readonly"], "inputSchema", "input_schema")["properties"]["limit"]
     assert limit["minimum"] == 1 and limit["maximum"] == 50
-    status = _attr(tools["propose_incident_status_update"], "inputSchema", "input_schema")["properties"]["new_status"]
+    status = _attr(tools["propose_incident_status_update"], "inputSchema", "input_schema")["properties"][
+        "new_status"
+    ]
     assert status["enum"] == ["open", "investigating", "mitigated", "resolved"]
 
     def hint(tool, camel, snake):

@@ -43,7 +43,7 @@ class Settings:
     auto_seed: bool = True
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             db_path=_env_path("SQLITE_MCP_DB_PATH", "incidents.db"),
             audit_path=_env_path("SQLITE_MCP_AUDIT_PATH", "audit.jsonl"),

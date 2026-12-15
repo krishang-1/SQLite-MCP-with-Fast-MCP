@@ -1,12 +1,12 @@
 """SQLite access, split into three deliberately different connection types.
 
-* ``read_query``   – ``file:...?mode=ro`` URI + ``PRAGMA query_only`` + an
+* ``read_query``: ``file:...?mode=ro`` URI + ``PRAGMA query_only`` + an
   engine-level authorizer that only permits SELECT/READ on allowlisted
   tables, plus a wall-clock budget and a string-length limit. This is the
   second and third line of defence behind the sqlglot validator.
-* ``load_catalog`` – trusted, read-only introspection used once to build the
+* ``load_catalog``: trusted, read-only introspection used once to build the
   schema resource and ``describe_table`` output. Never runs model input.
-* ``apply_status_update`` – the only write path. Fixed, parameterized SQL in a
+* ``apply_status_update``: the only write path. Fixed, parameterized SQL in a
   single IMMEDIATE transaction with a compare-and-swap on the old status.
 """
 
@@ -16,7 +16,7 @@ import sqlite3
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,9 @@ def readonly_uri(db_path: Path) -> str:
     return f"{Path(db_path).resolve().as_uri()}?mode=ro"
 
 
-def _authorizer(action: int, arg1: str | None, arg2: str | None, db_name: str | None, _src: str | None) -> int:
+def _authorizer(
+    action: int, arg1: str | None, arg2: str | None, db_name: str | None, _src: str | None
+) -> int:
     """Engine-level allowlist, consulted by SQLite while it compiles each statement."""
     if action == sqlite3.SQLITE_SELECT or action == _SQLITE_RECURSIVE:
         return sqlite3.SQLITE_OK
@@ -90,7 +92,9 @@ def read_query(
         except sqlite3.DatabaseError as exc:
             msg = str(exc).lower()
             if "not authorized" in msg or "prohibited" in msg:
-                raise GuardrailViolation("blocked by engine authorizer (non-allowlisted table, function or operation)") from None
+                raise GuardrailViolation(
+                    "blocked by engine authorizer (non-allowlisted table, function or operation)"
+                ) from None
             if "interrupted" in msg:
                 raise GuardrailViolation(f"query exceeded the {timeout_s:g}s execution budget") from None
             if "too big" in msg:
@@ -109,7 +113,9 @@ TABLE_DESCRIPTIONS: dict[str, str] = {
     "services": "Production services and their owning teams. tier is 1 (most critical) to 3.",
     "deployments": "Each rollout of a service version to an environment, with its outcome.",
     "incidents": "Operational incidents, optionally linked to the deployment suspected of causing them.",
-    "incident_audit_notes": "Append-only timeline notes on incidents, including every status change made through this server.",
+    "incident_audit_notes": (
+        "Append-only timeline notes on incidents, including every status change made through this server."
+    ),
 }
 
 
@@ -156,7 +162,8 @@ def load_catalog(db_path: Path) -> dict[str, TableInfo]:
                 info.columns.append(Column(name, ctype, bool(notnull), bool(pk), default))
             for fk in conn.execute(f'PRAGMA foreign_key_list("{table}")'):
                 info.foreign_keys.append({"column": fk[3], "references": f"{fk[2]}({fk[4]})"})
-            info.row_count = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            # `table` comes from the hardcoded allowlist, never from the model.
+            info.row_count = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]  # noqa: S608
             catalog[table] = info
     return catalog
 
@@ -164,6 +171,7 @@ def load_catalog(db_path: Path) -> dict[str, TableInfo]:
 # ---------------------------------------------------------------------------
 # Controlled write path
 # ---------------------------------------------------------------------------
+
 
 def get_incident(db_path: Path, incident_id: int) -> dict[str, Any] | None:
     with closing(_open_readonly(db_path)) as conn:
@@ -177,7 +185,7 @@ def get_incident(db_path: Path, incident_id: int) -> dict[str, Any] | None:
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def apply_status_update(
@@ -209,12 +217,18 @@ def apply_status_update(
                 )
             note = f"Status changed {expected_old_status} -> {new_status}. Reason: {reason}"
             note_id = conn.execute(
-                "INSERT INTO incident_audit_notes (incident_id, author, note, created_at) VALUES (?, ?, ?, ?)",
+                "INSERT INTO incident_audit_notes (incident_id, author, note, created_at) "
+                "VALUES (?, ?, ?, ?)",
                 (incident_id, author, note, now),
             ).lastrowid
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
-    return {"incident_id": incident_id, "old_status": expected_old_status, "new_status": new_status,
-            "audit_note_id": note_id, "committed_at": now}
+    return {
+        "incident_id": incident_id,
+        "old_status": expected_old_status,
+        "new_status": new_status,
+        "audit_note_id": note_id,
+        "committed_at": now,
+    }

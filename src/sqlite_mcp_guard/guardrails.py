@@ -45,12 +45,14 @@ def _exp_types(*names: str) -> tuple[type[exp.Expression], ...]:
     return tuple(getattr(exp, n) for n in names if hasattr(exp, n))
 
 
+# fmt: off
 FORBIDDEN_NODES = _exp_types(
     "Insert", "Update", "Delete", "Merge",
     "Create", "Drop", "Alter", "AlterColumn", "RenameTable", "TruncateTable",
     "Pragma", "Attach", "Detach", "Command", "Transaction", "Commit", "Rollback",
     "Set", "Use", "Copy", "LoadData", "Analyze", "Into",
 )
+# fmt: on
 
 # Functions that can exhaust memory, touch the filesystem or load code.
 # (load_extension is also disabled at the connection level by default.)
@@ -82,7 +84,7 @@ def _function_name(node: exp.Func) -> str:
     return node.sql_name().lower()
 
 
-def validate_select(sql: Any, *, max_chars: int = 4000) -> ValidatedQuery:
+def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
     """Return the query if it is a single read-only SELECT over allowlisted tables."""
     if not isinstance(sql, str) or not sql.strip():
         raise GuardrailViolation("empty query")
@@ -108,7 +110,6 @@ def validate_select(sql: Any, *, max_chars: int = 4000) -> ValidatedQuery:
         raise GuardrailViolation(f"only SELECT queries are allowed (got {type(root).__name__.upper()})")
 
     for node in root.walk():
-        node = node[0] if isinstance(node, tuple) else node  # sqlglot < 22 yields tuples
         if isinstance(node, FORBIDDEN_NODES):
             raise GuardrailViolation(f"forbidden operation inside query: {type(node).__name__.upper()}")
         if isinstance(node, exp.Func) and _function_name(node) in DENIED_FUNCTIONS:
@@ -136,7 +137,8 @@ def validate_select(sql: Any, *, max_chars: int = 4000) -> ValidatedQuery:
 # Output shaping: keep tool results small enough not to flood the context.
 # ---------------------------------------------------------------------------
 
-def _clip(value: Any, max_cell_chars: int) -> tuple[Any, bool]:
+
+def _clip(value: object, max_cell_chars: int) -> tuple[object, bool]:
     if isinstance(value, bytes):
         return f"<blob {len(value)} bytes>", True
     if isinstance(value, str) and len(value) > max_cell_chars:
