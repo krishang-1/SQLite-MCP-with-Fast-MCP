@@ -28,6 +28,7 @@ dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 [project.scripts]
 sqlite-mcp-guard = "sqlite_mcp_guard.server:main"
 sqlite-mcp-seed = "sqlite_mcp_guard.seed:main"
+sqlite-mcp-audit = "sqlite_mcp_guard.audit_cli:main"
 
 [project.urls]
 Repository = "https://github.com/krishang-1/SQLite-MCP-with-Fast-MCP"
@@ -47,7 +48,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ANN", "T20"]
 [tool.ruff.lint.per-file-ignores]
 "src/sqlite_mcp_guard/seed.py" = ["E501"]  # prose in the demo data
 # Tests assert, use long attack strings, and do not need annotations.
-"tests/*" = ["S101", "ANN", "E501", "S608", "RUF001"]
+"tests/*" = ["S101", "ANN", "E501", "S603", "S608", "RUF001"]
 
 [tool.mypy]
 strict = true

@@ -17,6 +17,8 @@ logs/
 *.db-shm
 audit.jsonl
 *.jsonl
+*.jsonl.head
+*.jsonl.lock
 
 # Editors / OS
 .vscode/

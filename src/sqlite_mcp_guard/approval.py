@@ -31,7 +31,7 @@ TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
 
 
 def fingerprint(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ class ApprovalStore:
 
     @staticmethod
     def _key(token: str) -> str:
-        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
 
     def _purge_expired(self, now: float) -> None:
         for key in [k for k, v in self._pending.items() if v.expires_at <= now]:

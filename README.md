@@ -9,7 +9,7 @@ The domain is a **DevOps Incident & Deployment Tracker**: services, deployments,
 - **Four independent read-path defences.** sqlglot AST allowlist, then a SQLite engine *authorizer*, then a `?mode=ro` + `query_only` connection, then the `sqlite3` single-statement rule. A bypass has to defeat all four.
 - **No raw write SQL, ever.** The only mutation is a narrow, parameterized incident-status change behind a two-step, single-use, 120-second, compare-and-swap approval token.
 - **Context-window protection.** Results are capped at 50 rows and 8 KB, cells are clipped, and each query gets a 2 s execution budget.
-- **Full audit trail.** Every call, including blocked ones and invalid arguments, is written as one JSON line.
+- **Tamper-evident audit trail.** Every call, including blocked ones and invalid arguments, is written as one JSON line in a SHA-256 hash chain. `sqlite-mcp-audit verify` finds the first edited, deleted, inserted or reordered entry.
 - **Adversarial benchmark.** 99 attack cases across 13 categories (123 tests in total, including a real stdio client session), with a block-rate summary printed at the end of every run. CI runs it on Windows and Linux against both `mcp` 1.x and 2.x.
 
 ---
@@ -148,6 +148,7 @@ If you prefer uv to manage the environment, use `"command": "uv"` with `"args": 
 | `SQLITE_MCP_DB_PATH` | `./incidents.db` | Database file |
 | `SQLITE_MCP_AUDIT_PATH` | `./audit.jsonl` | Audit log |
 | `SQLITE_MCP_QUERY_TIMEOUT_S` | `2.0` | Per-query execution budget |
+| `SQLITE_MCP_AUDIT_MAX_BYTES` | `10485760` | Rotate the audit log at this size |
 | `SQLITE_MCP_APPROVAL_TTL_S` | `120` | Approval token lifetime |
 | `SQLITE_MCP_AUTO_SEED` | `1` | Seed on start if the DB is missing |
 
@@ -167,11 +168,20 @@ If you prefer uv to manage the environment, use `"command": "uv"` with `"args": 
 | Tool (write, step 1) | `propose_incident_status_update(incident_id, new_status, reason)` | Validates and previews the diff; returns a single-use token. Changes nothing. |
 | Tool (write, step 2) | `confirm_incident_status_update(approval_token)` | CAS update + audit note in one transaction |
 
-Audit line example:
+### Audit log
+
+Audit line example (hashes shortened):
 
 ```json
-{"ts": "2026-12-15T14:40:12.311Z", "request_id": "9f1c0a7b2e44", "tool": "query_readonly", "status": "blocked", "reason": "multi-statement input rejected (2 statements)", "row_count": null, "latency_ms": 0.912, "args": {"sql": "SELECT * FROM incidents; DROP TABLE incidents;", "limit": 25}}
+{"ts": "2026-12-15T14:40:12.311Z", "request_id": "9f1c0a7b2e44", "tool": "query_readonly", "status": "blocked", "reason": "multi-statement input rejected (2 statements)", "row_count": null, "latency_ms": 0.912, "args": {"sql": "SELECT * FROM incidents; DROP TABLE incidents;", "limit": 25}, "seq": 8, "prev_hash": "5b1f...", "hash": "c07e..."}
 ```
+
+```bat
+.venv\Scripts\sqlite-mcp-audit verify
+.venv\Scripts\sqlite-mcp-audit report
+```
+
+`verify` prints the head hash. The chain is not keyed, so someone who can rewrite every audit file can also rebuild it. Record the head hash somewhere else and check it later with `verify --expect-head HASH`.
 
 ---
 

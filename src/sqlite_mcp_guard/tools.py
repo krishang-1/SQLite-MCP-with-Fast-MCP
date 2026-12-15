@@ -78,7 +78,7 @@ class GuardedTools:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.settings = settings
-        self.audit = audit or AuditLogger(settings.audit_path)
+        self.audit = audit or AuditLogger(settings.audit_path, max_bytes=settings.audit_max_bytes)
         self.approvals = ApprovalStore(
             ttl_s=settings.approval_ttl_s,
             max_pending=settings.max_pending_approvals,

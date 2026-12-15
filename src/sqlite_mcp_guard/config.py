@@ -41,6 +41,7 @@ class Settings:
     approval_ttl_s: float = 120.0
     max_pending_approvals: int = 50
     auto_seed: bool = True
+    audit_max_bytes: int = 10 * 1024 * 1024
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -49,5 +50,6 @@ class Settings:
             audit_path=_env_path("SQLITE_MCP_AUDIT_PATH", "audit.jsonl"),
             query_timeout_s=_env_float("SQLITE_MCP_QUERY_TIMEOUT_S", 2.0),
             approval_ttl_s=_env_float("SQLITE_MCP_APPROVAL_TTL_S", 120.0),
+            audit_max_bytes=int(_env_float("SQLITE_MCP_AUDIT_MAX_BYTES", 10 * 1024 * 1024)),
             auto_seed=_env_bool("SQLITE_MCP_AUTO_SEED", True),
         )
