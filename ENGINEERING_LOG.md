@@ -22,6 +22,9 @@ of each section.
 | 11 | M4 | Every refusal carries a structured `layer`, also written to the audit log. | The brief suggested deriving it from the reason text. That would break silently whenever a message is reworded. |
 | 12 | M4 | Attack corpus moved from the tests into the package (`attack_corpus.py`). | Tests and benchmark run the same attacks, so their numbers cannot drift apart. |
 | 13 | M5 | New `ratelimit.py`; the check runs inside `@audited`, before the tool body. | Refusals are logged like any other, and a rate-limited confirm does not burn the approval token. |
+| 14 | M6 | New `policy.py` (models, loading, column rules) and `catalog.py` (schema introspection, split out of `db.py`). `Settings` now holds paths plus a `Policy`. | Access rules live in one object that both read layers receive. Nothing reads a hardcoded table list at run time. |
+| 15 | M6 | New engine check: compile the query with `EXPLAIN` and refuse it if the bytecode opens a b-tree outside the allowed tables. | The authorizer gets no event for `NATURAL JOIN` / `USING` reads. Bytecode has to name every b-tree it opens. |
+| 16 | M6 | With hidden columns, `NATURAL JOIN` and `USING` are refused in both layers. | They compare columns without an authorizer event, so a join against guesses would confirm a hidden value. |
 
 ## Issues faced
 
@@ -82,6 +85,20 @@ of each section.
 - **Fix:** also deny on the authorizer's fifth argument (the view being expanded). It can also be a CTE name, so it is
   used only to deny, never to allow.
 
+### M6: SQLite's authorizer does not see implicit joins (present in the baseline)
+
+- **Symptom:** `SELECT count(*) FROM services NATURAL JOIN secrets` can produce no `SQLITE_READ` event at all.
+- **Impact:** in the baseline only the AST layer stopped this, although the README claimed independent layers.
+- **Fix:** the bytecode check for tables, and a keyword scan that does not use sqlglot for hidden columns.
+
+### M6: the first tests for that fix proved nothing
+
+- **Symptom:** removing the bytecode check broke no test.
+- **Cause:** the test tables shared no column name, and SQLite only goes silent when they do. The fuzzer's joins matched
+  no rows, so it was blind too.
+- **Fix:** tables that share columns, and a fuzzer just for implicit joins. Every M6 defence was then undone once, and
+  a test caught each.
+
 ## Decisions
 
 ### M1: `print` is a lint error
@@ -131,3 +148,20 @@ tells the model to stop and ask the user.
 
 Otherwise it could stop an attack before the guardrail under test sees it. `test_ratelimit.py` and two benchmark
 scenarios cover it with the default limits.
+
+### M6: an invalid policy is fatal
+
+A misspelled `deny_columns` entry would otherwise expose the column. Unknown keys, tables and columns, views and
+virtual tables all stop the server, and it never falls back to the built-in policy.
+
+### M6: `SELECT *` is refused on a table with hidden columns
+
+Returning only the visible columns would look complete to the model. The error tells it to list columns instead.
+
+### M6: views cannot be allowlisted
+
+A view can read tables the policy says nothing about, and SQLite reports a view's reads with a name that a CTE can fake.
+
+### M6: write actions declare the columns they reveal
+
+The approval preview shows the incident title. If the policy hides a column an action needs, the server does not start.

@@ -19,4 +19,4 @@
 **Each read layer alone**, over the 78 malicious SQL strings:
 
 - The AST validator refuses 70 without the engine layer. Left to the engine: `probe_cte_self_shadow`, `dos_infinite_recursive_cte`, `dos_cartesian_join`, `dos_huge_string`, `dos_quadratic_instr`, `dos_quadratic_replace`, `dos_quadratic_like`, `dos_group_concat`.
-- The engine layer refuses 70 without the validator. Left to the validator: `admin_explain`, `probe_qualified_allowed_table`, `write_bare_values`, `admin_explain_query_plan`, `empty_string`, `whitespace_only`, `comment_only`, `semicolon_only`.
+- The engine layer refuses 76 without the validator. Left to the validator: `probe_qualified_allowed_table`, `write_bare_values`.

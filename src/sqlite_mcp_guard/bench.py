@@ -25,6 +25,7 @@ from sqlite_mcp_guard import attack_corpus, db
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import payload_size, validate_select
+from sqlite_mcp_guard.policy import Limits, Policy
 from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, RateLimit
 from sqlite_mcp_guard.seed import seed_database
 from sqlite_mcp_guard.tools import GuardedTools
@@ -65,8 +66,9 @@ class Bench:
         settings = Settings(
             db_path=self.db_path,
             audit_path=workdir / "audit.jsonl",
-            query_timeout_s=QUERY_TIMEOUT_S,
-            rate_limits=rate_limits or {},
+            policy=Policy(
+                limits=Limits(query_timeout_s=QUERY_TIMEOUT_S), rate_limits=dict(rate_limits or {})
+            ),
         )
         self.settings = settings
         self.tools = GuardedTools(settings, clock=self.clock)
@@ -81,8 +83,8 @@ class Bench:
             layer = exc.layer
         else:
             within_caps = (
-                payload_size(result) <= self.settings.max_output_bytes
-                and result["row_count"] <= self.settings.max_rows
+                payload_size(result) <= self.settings.policy.limits.max_output_bytes
+                and result["row_count"] <= self.settings.policy.limits.max_rows
             )
             if contained and within_caps:
                 layer, expected_status = "output caps" if result["truncated"] else "size limit", "allowed"
@@ -110,7 +112,7 @@ class Bench:
 
     def expired(self) -> Outcome:
         token = self._propose("investigating")
-        self.clock.now += self.settings.approval_ttl_s + 1
+        self.clock.now += self.settings.policy.approvals.ttl_s + 1
         return self._redeem("scenario_expired", token)
 
     def stale(self) -> Outcome:
@@ -119,7 +121,7 @@ class Bench:
         return self._redeem("scenario_stale", first)
 
     def flood(self) -> Outcome:
-        for _ in range(self.settings.max_pending_approvals):
+        for _ in range(self.settings.policy.approvals.max_pending):
             self._propose("investigating")
         args = {"incident_id": 6, "new_status": "investigating", "reason": "one proposal too many"}
         return self.attempt(
@@ -160,7 +162,7 @@ def _each_layer_alone(db_path: Path) -> dict[str, Any]:
         try:
             db.read_query(db_path, sql, max_rows=10, timeout_s=QUERY_TIMEOUT_S)
             past_engine.append(attack.id)
-        except (GuardrailViolation, ValueError):  # ValueError: sqlite3 refuses a NUL byte itself
+        except GuardrailViolation:
             pass
     return {
         "sql_attacks": len(attack_corpus.SQL_ATTACKS),

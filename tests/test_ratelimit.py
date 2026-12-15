@@ -12,10 +12,15 @@ from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, RateLimit, RateLimit
 from sqlite_mcp_guard.tools import GuardedTools
 
 
+def with_limits(settings: Settings, limits) -> Settings:
+    policy = settings.policy.model_copy(update={"rate_limits": dict(limits)})
+    return dataclasses.replace(settings, policy=policy)
+
+
 @pytest.fixture
 def limited(settings: Settings, clock) -> GuardedTools:
     limits = {"*": RateLimit(60, 3), "query_readonly": RateLimit(30, 2)}
-    return GuardedTools(dataclasses.replace(settings, rate_limits=limits), clock=clock)
+    return GuardedTools(with_limits(settings, limits), clock=clock)
 
 
 def _query(tools, sql="SELECT 1"):
@@ -43,7 +48,7 @@ def test_refused_calls_use_up_the_budget_too(limited):
 
 @pytest.mark.attack("runaway loop")
 def test_default_policy_stops_proposal_flooding(settings, clock):
-    tools = GuardedTools(dataclasses.replace(settings, rate_limits=DEFAULT_RATE_LIMITS), clock=clock)
+    tools = GuardedTools(with_limits(settings, DEFAULT_RATE_LIMITS), clock=clock)
 
     def propose():
         tools.propose_incident_status_update(
@@ -61,7 +66,7 @@ def test_default_policy_stops_proposal_flooding(settings, clock):
 def test_rate_limited_confirm_does_not_burn_the_token(settings, clock):
     """A flood of bad tokens must not make the user's real approval unusable later."""
     limits = {"confirm_incident_status_update": RateLimit(60, 1)}
-    tools = GuardedTools(dataclasses.replace(settings, rate_limits=limits), clock=clock)
+    tools = GuardedTools(with_limits(settings, limits), clock=clock)
     token = tools.propose_incident_status_update(
         incident_id=6, new_status="investigating", reason="assigned to on-call"
     )["approval_token"]

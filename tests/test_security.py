@@ -126,7 +126,7 @@ def test_single_slow_function_call_stays_near_the_time_budget(tools, sql):
     started = time.perf_counter()
     with contextlib.suppress(GuardrailViolation):  # finishing quickly and being refused are both fine
         tools.query_readonly(sql=sql)
-    assert time.perf_counter() - started < tools.settings.query_timeout_s + 2.0
+    assert time.perf_counter() - started < tools.policy.limits.query_timeout_s + 2.0
 
 
 @pytest.mark.parametrize("sql", cases(CAP_ATTACKS, "sql"))

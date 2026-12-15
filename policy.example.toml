@@ -1,0 +1,52 @@
+# Example policy. Copy it, edit it, and set SQLITE_MCP_POLICY_PATH to the copy.
+# Without a policy file the server uses its built-in policy, which is this file
+# minus the two column rules marked below.
+#
+# The server refuses to start if a table or column named here does not exist, so a
+# typo cannot silently expose something.
+
+[tables.services]
+description = "Production services and their owning teams. tier is 1 (most critical) to 3."
+# Hide single columns. New columns added later stay hidden too.
+deny_columns = ["repo_url"] # not in the built-in policy
+
+[tables.deployments]
+description = "Each rollout of a service version to an environment, with its outcome."
+# Or list exactly what may be read.
+allow_columns = ["deployment_id", "service_id", "version", "environment", "status"] # not in the built-in policy
+
+[tables.incidents]
+description = "Operational incidents, optionally linked to the deployment suspected of causing them."
+
+[tables.incident_audit_notes]
+description = "Append-only timeline notes on incidents, including every status change made through this server."
+
+# Use `actions = []` for a read-only server, e.g. for any other database.
+[writes]
+actions = ["incident_status_update"]
+
+# Everything below is optional; these are the defaults.
+[limits]
+max_rows = 50
+default_rows = 25
+max_output_bytes = 8192
+max_cell_chars = 1000
+max_sql_chars = 4000
+query_timeout_s = 2.0
+max_value_bytes = 65536
+
+[approvals]
+ttl_s = 120
+max_pending = 50
+
+[rate_limits."*"]
+per_minute = 60
+burst = 30
+
+[rate_limits.propose_incident_status_update]
+per_minute = 10
+burst = 5
+
+[rate_limits.confirm_incident_status_update]
+per_minute = 10
+burst = 5

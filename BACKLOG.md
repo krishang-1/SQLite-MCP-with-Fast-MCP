@@ -8,7 +8,7 @@ Priority order. An item is ticked only when its tests pass under both mcp 1.x an
 - [x] **M3: Fuzzing the validator.** Hypothesis property tests, new handwritten attacks.
 - [x] **M4: Benchmark report.** `python -m sqlite_mcp_guard.bench`, per-layer attribution, generated README section.
 - [x] **M5: Per-tool rate limiting.** Token buckets, audited refusals, injectable clock.
-- [ ] **M6: Policy file.** `policy.toml`, per-table column rules enforced in AST and authorizer.
+- [x] **M6: Policy file.** `policy.toml`, per-table column rules enforced in AST and authorizer.
 - [ ] **M7: Declarative write actions.** Change-set registry, `propose_incident_note`.
 - [ ] **M8: MCP polish.** `triage_incident` prompt, `incidents://{incident_id}` template, elicitation if viable.
 - [ ] **M9: Docs.** ARCHITECTURE, SECURITY, CHANGELOG, README refresh, captured demo transcript.

@@ -1,30 +1,28 @@
-"""SQLite access, split into three deliberately different connection types.
+"""SQLite access, split into two deliberately different paths.
 
-* ``read_query``: ``file:...?mode=ro`` URI + ``PRAGMA query_only`` + an
-  engine-level authorizer that only permits SELECT/READ on allowlisted
-  tables, plus a wall-clock budget and a string-length limit. This is the
-  second and third line of defence behind the sqlglot validator.
-* ``load_catalog``: trusted, read-only introspection used once to build the
-  schema resource and ``describe_table`` output. Never runs model input.
+* ``read_query``: the only place model-written SQL runs. ``file:...?mode=ro`` URI,
+  ``PRAGMA query_only``, an authorizer, a check of the compiled bytecode, a wall-clock budget
+  and value-size limits. It must hold even if the sqlglot validator is wrong.
 * ``apply_status_update``: the only write path. Fixed, parameterized SQL in a
   single IMMEDIATE transaction with a compare-and-swap on the old status.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
+from sqlite_mcp_guard.policy import AccessRules
 
-_ALLOWED = frozenset(ALLOWED_TABLES)
+DEFAULT_ACCESS = AccessRules.unrestricted(ALLOWED_TABLES)
 SqlValue = str | int | float | bytes | None
 _SQLITE_RECURSIVE = getattr(sqlite3, "SQLITE_RECURSIVE", 33)
 _SQLITE_FUNCTION = getattr(sqlite3, "SQLITE_FUNCTION", 31)
@@ -69,11 +67,21 @@ def _real_object_names(conn: sqlite3.Connection) -> frozenset[str]:
     return frozenset(name.lower() for name in names)
 
 
-def _make_authorizer(real_objects: frozenset[str]) -> Authorizer:
+def _make_authorizer(access: AccessRules, real_objects: frozenset[str]) -> Authorizer:
     """Engine-level allowlist, consulted by SQLite while it compiles each statement."""
 
     def is_hidden(name: str) -> bool:
-        return name not in _ALLOWED and (name in real_objects or name.startswith(("sqlite_", "pragma_")))
+        return not access.allows_table(name) and (
+            name in real_objects or name.startswith(("sqlite_", "pragma_"))
+        )
+
+    def may_read(table: str, column: str, db_name: str | None) -> bool:
+        if db_name is None:
+            # A read that names no column, e.g. COUNT(*), carries no schema name. It looks the
+            # same for a CTE and for a real table, so real names have to be known up front.
+            return not is_hidden(table)
+        rule = access.tables.get(table)
+        return db_name == "main" and rule is not None and (column == "" or rule.allows(column))
 
     def authorize(
         action: int, arg1: str | None, arg2: str | None, db_name: str | None, source: str | None
@@ -85,18 +93,57 @@ def _make_authorizer(real_objects: frozenset[str]) -> Authorizer:
         if action == sqlite3.SQLITE_SELECT or action == _SQLITE_RECURSIVE:
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ:
-            name = (arg1 or "").lower()
-            if db_name is None:
-                # A read that names no column, e.g. COUNT(*), carries no schema name. It looks the
-                # same for a CTE and for a real table, so real names have to be known up front.
-                return sqlite3.SQLITE_DENY if is_hidden(name) else sqlite3.SQLITE_OK
-            return sqlite3.SQLITE_OK if db_name == "main" and name in _ALLOWED else sqlite3.SQLITE_DENY
+            allowed = may_read((arg1 or "").lower(), arg2 or "", db_name)
+            return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
         if action == _SQLITE_FUNCTION:
             denied = (arg2 or "").lower() in _ENGINE_DENIED_FUNCTIONS
             return sqlite3.SQLITE_DENY if denied else sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
 
     return authorize
+
+
+def _allowed_root_pages(conn: sqlite3.Connection, access: AccessRules) -> frozenset[int]:
+    """Root pages of every allowlisted table and its indexes."""
+    rows = conn.execute("SELECT tbl_name, rootpage FROM sqlite_master WHERE type IN ('table', 'index')")
+    return frozenset(root for table, root in rows if access.allows_table(table))
+
+
+def _check_compiled_program(conn: sqlite3.Connection, sql: str, allowed_roots: frozenset[int]) -> None:
+    """Refuse the query if its bytecode opens any b-tree outside the allowlisted tables.
+
+    The authorizer is not told about every read: NATURAL JOIN and USING produce no event for
+    the joined columns, so ``SELECT count(*) FROM secrets NATURAL JOIN services`` can produce
+    none at all. The compiled program cannot hide what it opens.
+    """
+    for row in conn.execute("EXPLAIN " + sql):
+        opcode, root, database = row[1], row[3], row[4]
+        opens_btree = opcode in ("OpenRead", "ReopenIdx", "OpenWrite")
+        if opcode in ("VOpen", "OpenWrite") or (opens_btree and (database != 0 or root not in allowed_roots)):
+            raise GuardrailViolation(
+                "blocked by compiled-query check (reads outside the allowlisted tables)",
+                layer="engine authorizer",
+            )
+
+
+# What SQLite's tokenizer treats as one quoted string, quoted identifier or comment.
+_QUOTED_OR_COMMENT = re.compile(
+    r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL
+)
+_IMPLICIT_JOIN = re.compile(r"\b(?:natural|using)\b", re.IGNORECASE)
+
+
+def _check_implicit_joins(sql: str, access: AccessRules) -> None:
+    """With hidden columns in play, refuse joins that compare columns without naming them visibly.
+
+    ``t JOIN guesses USING (secret)`` would confirm guesses about a hidden column, and the
+    authorizer gets no event for it. This scan does not depend on the sqlglot layer.
+    """
+    if access.restricted and _IMPLICIT_JOIN.search(_QUOTED_OR_COMMENT.sub(" ", sql)):
+        raise GuardrailViolation(
+            "NATURAL JOIN and USING are not available while the policy hides columns; use JOIN ... ON",
+            layer="engine",
+        )
 
 
 def _install_checked_printf(
@@ -121,7 +168,7 @@ def _install_checked_printf(
         conn.create_function(name, -1, checked_printf, deterministic=True)
 
 
-def _open_readonly(db_path: Path) -> sqlite3.Connection:
+def open_readonly(db_path: Path) -> sqlite3.Connection:
     if not Path(db_path).exists():
         raise FileNotFoundError(f"database not found: {db_path}")
     conn = sqlite3.connect(readonly_uri(db_path), uri=True, check_same_thread=False)
@@ -133,13 +180,16 @@ def read_query(
     db_path: Path,
     sql: str,
     *,
+    access: AccessRules = DEFAULT_ACCESS,
     max_rows: int,
     timeout_s: float,
     max_value_bytes: int = MAX_VALUE_BYTES,
 ) -> tuple[list[str], list[tuple[Any, ...]], bool]:
     """Run a validated SELECT. Returns (columns, rows, more_rows_available)."""
-    with closing(_open_readonly(db_path)) as conn, closing(sqlite3.connect(":memory:")) as scratch:
-        authorizer = _make_authorizer(_real_object_names(conn))
+    with closing(open_readonly(db_path)) as conn, closing(sqlite3.connect(":memory:")) as scratch:
+        conn.execute("BEGIN")  # one snapshot for the checks below and the query itself
+        authorizer = _make_authorizer(access, _real_object_names(conn))
+        allowed_roots = _allowed_root_pages(conn, access)
         _install_checked_printf(conn, scratch, max_value_bytes)
         conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max_value_bytes)
         conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_PATTERN_BYTES)
@@ -148,9 +198,13 @@ def read_query(
         conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
         conn.set_authorizer(authorizer)
         try:
+            _check_implicit_joins(sql, access)
+            _check_compiled_program(conn, sql, allowed_roots)
             cur = conn.execute(sql)
             columns = [d[0] for d in (cur.description or [])]
             rows = cur.fetchmany(max_rows + 1)  # SQLite steps lazily; never materialises the rest
+        except ValueError as exc:  # sqlite3 refuses embedded NUL characters itself
+            raise GuardrailViolation(f"rejected by sqlite3: {exc}", layer="engine") from None
         except sqlite3.Warning as exc:  # "You can only execute one statement at a time."
             raise GuardrailViolation(f"rejected by sqlite3: {exc}", layer="engine") from None
         except sqlite3.DatabaseError as exc:
@@ -175,75 +229,12 @@ def read_query(
 
 
 # ---------------------------------------------------------------------------
-# Trusted schema catalog
-# ---------------------------------------------------------------------------
-
-TABLE_DESCRIPTIONS: dict[str, str] = {
-    "services": "Production services and their owning teams. tier is 1 (most critical) to 3.",
-    "deployments": "Each rollout of a service version to an environment, with its outcome.",
-    "incidents": "Operational incidents, optionally linked to the deployment suspected of causing them.",
-    "incident_audit_notes": (
-        "Append-only timeline notes on incidents, including every status change made through this server."
-    ),
-}
-
-
-@dataclass
-class Column:
-    name: str
-    type: str
-    not_null: bool
-    primary_key: bool
-    default: str | None
-
-
-@dataclass
-class TableInfo:
-    name: str
-    description: str
-    ddl: str
-    columns: list[Column] = field(default_factory=list)
-    foreign_keys: list[dict[str, str]] = field(default_factory=list)
-    row_count: int = 0
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "table": self.name,
-            "description": self.description,
-            "table_row_count": self.row_count,
-            "columns": [c.__dict__ for c in self.columns],
-            "foreign_keys": self.foreign_keys,
-            "ddl": self.ddl,
-        }
-
-
-def load_catalog(db_path: Path) -> dict[str, TableInfo]:
-    catalog: dict[str, TableInfo] = {}
-    with closing(_open_readonly(db_path)) as conn:
-        for table in ALLOWED_TABLES:
-            ddl_row = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
-            ).fetchone()
-            if ddl_row is None:
-                raise RuntimeError(f"allowlisted table missing from database: {table}")
-            info = TableInfo(name=table, description=TABLE_DESCRIPTIONS[table], ddl=ddl_row[0])
-            for _cid, name, ctype, notnull, default, pk in conn.execute(f'PRAGMA table_info("{table}")'):
-                info.columns.append(Column(name, ctype, bool(notnull), bool(pk), default))
-            for fk in conn.execute(f'PRAGMA foreign_key_list("{table}")'):
-                info.foreign_keys.append({"column": fk[3], "references": f"{fk[2]}({fk[4]})"})
-            # `table` comes from the hardcoded allowlist, never from the model.
-            info.row_count = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]  # noqa: S608
-            catalog[table] = info
-    return catalog
-
-
-# ---------------------------------------------------------------------------
 # Controlled write path
 # ---------------------------------------------------------------------------
 
 
 def get_incident(db_path: Path, incident_id: int) -> dict[str, Any] | None:
-    with closing(_open_readonly(db_path)) as conn:
+    with closing(open_readonly(db_path)) as conn:
         row = conn.execute(
             "SELECT incident_id, title, severity, status FROM incidents WHERE incident_id = ?",
             (incident_id,),

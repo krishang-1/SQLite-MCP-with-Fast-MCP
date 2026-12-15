@@ -15,14 +15,8 @@
       "dos_group_concat"
     ],
     "not_refused_by_engine_alone": [
-      "admin_explain",
       "probe_qualified_allowed_table",
-      "write_bare_values",
-      "admin_explain_query_plan",
-      "empty_string",
-      "whitespace_only",
-      "comment_only",
-      "semicolon_only"
+      "write_bare_values"
     ]
   },
   "categories": {

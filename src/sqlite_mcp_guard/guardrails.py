@@ -17,7 +17,7 @@ import json
 import logging
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import sqlglot
 from sqlglot import exp
@@ -25,12 +25,14 @@ from sqlglot.errors import ParseError
 
 from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard.errors import GuardrailViolation
+from sqlite_mcp_guard.policy import AccessRules
+
+DEFAULT_ACCESS = AccessRules.unrestricted(ALLOWED_TABLES)
 
 # sqlglot warns (to stderr) when it falls back to exp.Command; we refuse those
 # anyway, so keep the noise out of the MCP host's logs.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
-ALLOWED_TABLE_SET = frozenset(ALLOWED_TABLES)
 _SEMICOLON: tuple[type, ...] = tuple(t for t in (getattr(exp, "Semicolon", None),) if t is not None)
 
 _ALLOWED_ROOTS: tuple[type[exp.Expression], ...] = (
@@ -100,7 +102,59 @@ def _is_cte_reference(table: exp.Table, name: str) -> bool:
     return False
 
 
-def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
+def _base_tables_of(select: exp.Select) -> dict[str, str]:
+    """Alias (or name) -> table name for the real tables that ``select`` itself reads from."""
+    found = {}
+    for table in select.find_all(exp.Table):
+        if table.find_ancestor(exp.Select) is select and not _is_cte_reference(table, table.name.lower()):
+            found[table.alias_or_name.lower()] = table.name.lower()
+    return found
+
+
+def _check_hidden_columns(root: exp.Expression, access: AccessRules, referenced: set[str]) -> None:
+    """Refuse any mention of a hidden column, direct or implied.
+
+    Names are matched without full scope resolution, so the check can refuse a harmless query
+    that reuses a hidden name as an alias, but it cannot miss a real reference.
+    """
+    hidden_in = {name: access.tables[name].hidden for name in referenced if access.tables[name].restricted}
+    if not hidden_in:
+        return
+
+    def refuse(what: str) -> NoReturn:
+        raise GuardrailViolation(f"column not allowed by policy: {what}", layer="AST validator")
+
+    # Every table a qualifier could stand for, anywhere in the query.
+    qualifiers: dict[str, set[str]] = {}
+    for table in root.find_all(exp.Table):
+        qualifiers.setdefault(table.alias_or_name.lower(), set()).add(table.name.lower())
+
+    for select in root.find_all(exp.Select):
+        sources = _base_tables_of(select)
+        for item in select.expressions:
+            if not item.is_star or isinstance(item, exp.Count):
+                continue
+            qualifier = item.table.lower() if isinstance(item, exp.Column) else ""
+            for alias, table_name in sources.items():
+                if table_name in hidden_in and qualifier in ("", alias):
+                    refuse(f"* on {table_name} (list the columns you need)")
+
+    for join in root.find_all(exp.Join):
+        if join.args.get("method") or join.args.get("using"):
+            refuse("NATURAL JOIN / USING (use JOIN ... ON)")
+
+    for column in root.find_all(exp.Column):
+        name = column.name.lower()
+        candidates = qualifiers.get(column.table.lower(), set(hidden_in)) if column.table else set(hidden_in)
+        for table_name in candidates & hidden_in.keys():
+            # rowid is another name for an INTEGER PRIMARY KEY, which may be the hidden column.
+            if name in hidden_in[table_name] or name in ("rowid", "_rowid_", "oid"):
+                refuse(f"{table_name}.{name}")
+
+
+def validate_select(
+    sql: object, *, access: AccessRules = DEFAULT_ACCESS, max_chars: int = 4000
+) -> ValidatedQuery:
     """Return the query if it is a single read-only SELECT over allowlisted tables."""
     if not isinstance(sql, str) or not sql.strip():
         raise GuardrailViolation("empty query", layer="AST validator")
@@ -155,10 +209,11 @@ def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
         name = table.name.lower()
         if _is_cte_reference(table, name):
             continue
-        if name not in ALLOWED_TABLE_SET:
+        if not access.allows_table(name):
             raise GuardrailViolation(f"table not in allowlist: {table.name}", layer="AST validator")
         referenced.add(name)
 
+    _check_hidden_columns(root, access, referenced)
     return ValidatedQuery(sql=sql, tables=frozenset(referenced))
 
 

@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 231 passed (mcp 2.3.0), 231 passed (mcp 1.30.0); attack cases: 181, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5
+- Tests:  passed (mcp 2.3.0),  passed (mcp 1.30.0); attack cases: 181, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -49,3 +49,9 @@ layer that stopped each attack. A test fails if the published numbers differ fro
 
 Token bucket per tool with an injectable clock. Defaults: 60 calls a minute (burst 30), 10 a minute (burst 5) for
 propose and confirm. Over-limit calls are audited as blocked.
+
+### Iteration 7: M6 policy file
+
+`policy.toml` (tables, hidden columns, limits, TTL, rate limits, write actions), selected with
+`SQLITE_MCP_POLICY_PATH`. 32 hidden-column attacks are each refused by the AST layer alone and the engine layer alone.
+The built-in policy keeps the old behaviour.

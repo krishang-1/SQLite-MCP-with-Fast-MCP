@@ -12,15 +12,16 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from sqlite_mcp_guard import ALLOWED_TABLES, __version__
+from sqlite_mcp_guard import __version__
 from sqlite_mcp_guard.config import Settings
+from sqlite_mcp_guard.policy import PolicyError
 from sqlite_mcp_guard.sdk import Server, ToolAnnotations
 from sqlite_mcp_guard.tools import INCIDENT_STATUSES, GuardedTools
 
 log = logging.getLogger("sqlite_mcp_guard")
 
 SERVER_INSTRUCTIONS = (
-    "Read-only access to a DevOps incident & deployment tracker (SQLite). "
+    "Guarded access to a SQLite database. "
     "Read db://guardrails-policy and db://schema first. Use query_readonly for SELECTs only. "
     "Incident status changes are two-step: propose_incident_status_update returns a diff and token; "
     "show the diff to the user and call confirm_incident_status_update only after they explicitly approve."
@@ -36,24 +37,8 @@ COMMIT = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHin
 
 # Constraints are advertised in the JSON schema via json_schema_extra but
 # enforced inside GuardedTools, so out-of-range calls are audited as blocked
-# instead of being rejected silently by the framework.
-TableNameParam = Annotated[
-    str, Field(description="One of the allowlisted tables.", json_schema_extra={"enum": list(ALLOWED_TABLES)})
-]
-SqlParam = Annotated[
-    str,
-    Field(
-        description="A single SQLite SELECT statement over the allowlisted tables.",
-        json_schema_extra={"maxLength": 4000},
-    ),
-]
-LimitParam = Annotated[
-    int,
-    Field(
-        description="Max rows to return (1-50). A LIMIT in the SQL cannot exceed this.",
-        json_schema_extra={"minimum": 1, "maximum": 50},
-    ),
-]
+# instead of being rejected silently by the framework. The read tools' constraints
+# depend on the policy, so build_server() creates those.
 IncidentIdParam = Annotated[int, Field(description="incidents.incident_id", json_schema_extra={"minimum": 1})]
 StatusParam = Annotated[
     str, Field(description="Target status.", json_schema_extra={"enum": list(INCIDENT_STATUSES)})
@@ -69,6 +54,29 @@ TokenParam = Annotated[str, Field(description="approval_token returned by propos
 
 
 def build_server(tools: GuardedTools) -> Server:
+    limits = tools.policy.limits
+    table_param = Annotated[
+        str,
+        Field(
+            description="One of the allowlisted tables.",
+            json_schema_extra={"enum": list(tools.policy.tables)},
+        ),
+    ]
+    sql_param = Annotated[
+        str,
+        Field(
+            description="A single SQLite SELECT statement over the allowlisted tables.",
+            json_schema_extra={"maxLength": limits.max_sql_chars},
+        ),
+    ]
+    limit_param = Annotated[
+        int,
+        Field(
+            description=f"Max rows to return (1-{limits.max_rows}). A LIMIT in the SQL cannot exceed this.",
+            json_schema_extra={"minimum": 1, "maximum": limits.max_rows},
+        ),
+    ]
+
     mcp = Server(name="sqlite-mcp-guard", instructions=SERVER_INSTRUCTIONS)
 
     # ---------------------------------------------------------------- resources
@@ -96,21 +104,28 @@ def build_server(tools: GuardedTools) -> Server:
         """List the domain tables you are allowed to query, with descriptions and row counts."""
         return tools.list_tables()
 
-    @mcp.tool(annotations=READ_ONLY)
-    def describe_table(table_name: TableNameParam) -> dict[str, Any]:
+    def describe_table(table_name: str) -> dict[str, Any]:
         """Columns, types, constraints, foreign keys and DDL for one allowlisted table."""
         return tools.describe_table(table_name=table_name)
 
-    @mcp.tool(annotations=READ_ONLY)
-    def query_readonly(sql: SqlParam, limit: LimitParam = 25) -> dict[str, Any]:
-        """Run ONE read-only SELECT against the incident tracker.
+    describe_table.__annotations__["table_name"] = table_param
+    mcp.tool(annotations=READ_ONLY)(describe_table)
+
+    def query_readonly(sql: str, limit: int = limits.default_rows) -> dict[str, Any]:
+        """Run ONE read-only SELECT against the database.
 
         Returns columns, rows (as lists), row_count and truncation info. Results are capped
-        at 50 rows and 8 KB. Writes, PRAGMA, ATTACH and internal tables are refused.
+        in rows and bytes. Writes, PRAGMA, ATTACH and internal tables are refused.
         """
         return tools.query_readonly(sql=sql, limit=limit)
 
+    query_readonly.__annotations__.update(sql=sql_param, limit=limit_param)
+    mcp.tool(annotations=READ_ONLY)(query_readonly)
+
     # ------------------------------------------------------------------ writes
+    if not tools.writes_enabled("incident_status_update"):
+        return mcp
+
     @mcp.tool(annotations=PROPOSE)
     def propose_incident_status_update(
         incident_id: IncidentIdParam, new_status: StatusParam, reason: ReasonParam
@@ -143,17 +158,22 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    settings = Settings.from_env()
-    if not settings.db_path.exists():
-        if not settings.auto_seed:
-            log.error("database %s not found; run `sqlite-mcp-seed` first", settings.db_path)
-            raise SystemExit(1)
-        from sqlite_mcp_guard.seed import seed_database
+    try:
+        settings = Settings.from_env()
+        if not settings.db_path.exists():
+            if not settings.auto_seed:
+                log.error("database %s not found", settings.db_path)
+                raise SystemExit(1)
+            from sqlite_mcp_guard.seed import seed_database
 
-        log.info("database %s not found; seeding demo data", settings.db_path)
-        seed_database(settings.db_path)
+            log.info("database %s not found; seeding demo data", settings.db_path)
+            seed_database(settings.db_path)
+        tools = GuardedTools(settings)
+    except PolicyError as exc:
+        # Never fall back to another policy: it could expose what this one was written to hide.
+        log.error("refusing to start: %s", exc)
+        raise SystemExit(1) from None
 
-    tools = GuardedTools(settings)
     log.info("sqlite-mcp-guard %s serving %s (audit: %s)", __version__, settings.db_path, settings.audit_path)
     build_server(tools).run("stdio")
 

@@ -8,6 +8,7 @@ import pytest
 
 from sqlite_mcp_guard.audit import AuditLogger
 from sqlite_mcp_guard.config import Settings
+from sqlite_mcp_guard.policy import Limits, Policy
 from sqlite_mcp_guard.seed import seed_database
 from sqlite_mcp_guard.tools import GuardedTools
 
@@ -37,7 +38,11 @@ def db_path(tmp_path: Path) -> Path:
 @pytest.fixture
 def settings(db_path: Path, tmp_path: Path) -> Settings:
     # Rate limiting is off here so that it cannot mask another guardrail; test_ratelimit.py turns it on.
-    return Settings(db_path=db_path, audit_path=tmp_path / "audit.jsonl", query_timeout_s=0.5, rate_limits={})
+    return Settings(
+        db_path=db_path,
+        audit_path=tmp_path / "audit.jsonl",
+        policy=Policy(limits=Limits(query_timeout_s=0.5), rate_limits={}),
+    )
 
 
 @pytest.fixture

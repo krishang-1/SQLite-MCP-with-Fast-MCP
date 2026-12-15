@@ -22,6 +22,7 @@ from sqlite_mcp_guard.attack_corpus import SQL_ATTACKS
 from sqlite_mcp_guard.db import read_query
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import payload_size, shape_result, validate_select
+from sqlite_mcp_guard.policy import AccessRules, TableAccess
 from sqlite_mcp_guard.seed import seed_database
 
 from .conftest import db_digest
@@ -90,16 +91,42 @@ def test_mutated_attacks_stay_blocked(seeded, sql):
 
 # -------------------------------------- (b) accepted SQL cannot observe hidden data
 
+ACCESS = AccessRules(
+    {
+        **AccessRules.unrestricted(ALLOWED_TABLES).tables,
+        "services": TableAccess(
+            visible=frozenset({"service_id", "name", "tier", "owner_team"}), hidden=frozenset({"repo_url"})
+        ),
+    }
+)
 _HIDDEN = ["secrets", "hidden_view", "sqlite_master", "sqlite_schema", "dbstat", "pragma_table_list"]
 _TABLES = st.sampled_from([*ALLOWED_TABLES, *_HIDDEN, "a", "b"])
 _EXPRS = st.sampled_from(
-    ["1", "count(*)", "*", "'x'", "rowid", "max(1)", "count(*) OVER ()", "name", "sql", "v"]
+    [
+        "1",
+        "count(*)",
+        "*",
+        "'x'",
+        "rowid",
+        "max(1)",
+        "count(*) OVER ()",
+        "name",
+        "sql",
+        "v",
+        "repo_url",
+        "services.repo_url",
+        "tier",
+    ]
 )
 
 
 def _select(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
     source = st.one_of(_TABLES, _TABLES.map(lambda t: f'"{t.upper()}"'), _TABLES.map("main.{}".format))
     source = st.one_of(source, inner.map("({})".format))
+    joins = st.sampled_from([" NATURAL JOIN ", " JOIN ", " LEFT JOIN "])
+    using = st.sampled_from(["", " USING (repo_url)", " USING (v)", " USING (service_id)"])
+    guess = st.just("(SELECT 'a' AS repo_url, 'a0' AS v)")
+    joined = st.builds("{}{}{}{}".format, source, joins, st.one_of(source, guess), using)
     where = st.one_of(
         st.just(""),
         inner.map(" WHERE EXISTS ({})".format),
@@ -111,7 +138,7 @@ def _select(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
     plain = st.builds(
         lambda es, fs, w: f"SELECT {', '.join(es)} FROM {', '.join(fs)}{w}",
         st.lists(expr, min_size=1, max_size=2),
-        st.lists(source, min_size=1, max_size=2),
+        st.lists(st.one_of(source, joined), min_size=1, max_size=2),
         where,
     )
     with_cte = st.builds("WITH {} AS ({}) {}".format, _TABLES, inner, plain)
@@ -124,7 +151,7 @@ GENERATED_SQL = st.recursive(st.just("SELECT 1"), _select, max_leaves=6)
 
 @pytest.fixture(scope="module")
 def twin_databases(tmp_path_factory):
-    """Two databases with identical allowlisted data and different hidden data."""
+    """Two databases with identical visible data and different hidden tables and columns."""
     base = tmp_path_factory.mktemp("twins")
     paths = []
     for name, hidden_rows in (("a", 3), ("b", 700)):
@@ -132,12 +159,15 @@ def twin_databases(tmp_path_factory):
         seed_database(path)
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute("CREATE TABLE secrets (v TEXT, name TEXT, sql TEXT)")
+            service_names = [row[0] for row in conn.execute("SELECT name FROM services")]
             conn.execute("CREATE VIEW hidden_view AS SELECT v FROM secrets")
             conn.executemany(
-                "INSERT INTO secrets VALUES (?, ?, ?)", [(f"{name}{i}",) * 3 for i in range(hidden_rows)]
+                "INSERT INTO secrets VALUES (?, ?, ?)",
+                [(f"{name}{i}", service_names[i % 8], name) for i in range(hidden_rows)],
             )
             for i in range(hidden_rows // 100):
                 conn.execute(f"CREATE TABLE only_in_b_{i} (x)")
+            conn.execute("UPDATE services SET repo_url = ?", (name,))  # hidden by the policy below
         paths.append(path)
     return paths
 
@@ -147,7 +177,7 @@ def twin_databases(tmp_path_factory):
 def test_accepted_sql_cannot_observe_hidden_data(twin_databases, sql):
     """Non-interference: if hidden data changed any result, the query read something hidden."""
     try:
-        validated = validate_select(sql).sql
+        validated = validate_select(sql, access=ACCESS).sql
     except GuardrailViolation:
         return
     _assert_same_on_both(twin_databases, validated)
@@ -160,12 +190,47 @@ def test_engine_layer_alone_hides_data(twin_databases, sql):
     _assert_same_on_both(twin_databases, sql)
 
 
+# Joins that compare columns without naming them in an expression. The general generator rarely
+# builds one that matches rows on both sides, so they get their own.
+JOIN_SQL = st.builds(
+    "SELECT {} FROM {} {} {}{}".format,
+    st.sampled_from(["count(*)", "1", "services.name", "tier", "count(*), max(tier)"]),
+    st.sampled_from(["services", "SERVICES", '"services"']),
+    st.sampled_from(["NATURAL JOIN", "natural/**/left join", "JOIN", "LEFT JOIN", "CROSS JOIN"]),
+    st.sampled_from(
+        ["secrets", "hidden_view", "(SELECT 'a' AS repo_url)", "(SELECT 'b' AS repo_url)", "deployments"]
+    ),
+    st.sampled_from(
+        ["", " USING (repo_url)", " USING (name)", " USING (service_id)", " using/**/(REPO_URL)"]
+    ),
+)
+
+
+@pytest.mark.attack("fuzzing")
+@given(sql=JOIN_SQL)
+def test_implicit_joins_cannot_observe_hidden_data(twin_databases, sql):
+    """Engine layer alone, then the validator alone (its accepted SQL run without rules)."""
+    _assert_same_on_both(twin_databases, sql)
+    try:
+        validate_select(sql, access=ACCESS)
+    except GuardrailViolation:
+        return
+    unprotected = []
+    for path in twin_databases:
+        with closing(sqlite3.connect(path)) as conn:
+            try:
+                unprotected.append(conn.execute(sql).fetchall())
+            except sqlite3.Error as exc:
+                unprotected.append(str(exc))
+    assert unprotected[0] == unprotected[1]
+
+
 def _assert_same_on_both(paths, sql):
     outcomes = []
     for path in paths:
         before = db_digest(path)
         try:
-            outcomes.append(read_query(path, sql, max_rows=50, timeout_s=0.2))
+            outcomes.append(read_query(path, sql, access=ACCESS, max_rows=50, timeout_s=0.2))
         except GuardrailViolation as exc:
             outcomes.append("timeout" if "budget" in str(exc) else "refused")
         assert db_digest(path) == before

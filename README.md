@@ -147,10 +147,27 @@ If you prefer uv to manage the environment, use `"command": "uv"` with `"args": 
 |---|---|---|
 | `SQLITE_MCP_DB_PATH` | `./incidents.db` | Database file |
 | `SQLITE_MCP_AUDIT_PATH` | `./audit.jsonl` | Audit log |
-| `SQLITE_MCP_QUERY_TIMEOUT_S` | `2.0` | Per-query execution budget |
+| `SQLITE_MCP_POLICY_PATH` | built-in policy | Policy file, see below |
+| `SQLITE_MCP_QUERY_TIMEOUT_S` | `2.0` | Per-query execution budget (overrides the policy) |
 | `SQLITE_MCP_AUDIT_MAX_BYTES` | `10485760` | Rotate the audit log at this size |
-| `SQLITE_MCP_APPROVAL_TTL_S` | `120` | Approval token lifetime |
-| `SQLITE_MCP_AUTO_SEED` | `1` | Seed on start if the DB is missing |
+| `SQLITE_MCP_APPROVAL_TTL_S` | `120` | Approval token lifetime (overrides the policy) |
+| `SQLITE_MCP_AUTO_SEED` | `1` | Seed on start if the DB is missing (never with a policy file) |
+
+### Use it with another database
+
+[`policy.example.toml`](policy.example.toml) shows every setting: tables, hidden columns, limits, token lifetime, rate limits and write actions. A read-only policy for any other database can be this short:
+
+```toml
+[tables.customers]
+deny_columns = ["email", "phone"]
+
+[tables.orders]
+
+[writes]
+actions = []
+```
+
+Point `SQLITE_MCP_POLICY_PATH` at the file and `SQLITE_MCP_DB_PATH` at the database. Anything not listed does not exist for the model. If the policy is invalid or names a table or column the database does not have, the server refuses to start rather than fall back to a default.
 
 **Try it:** *"Which tier-1 services had incidents linked to a rolled-back deployment?"*, then *"Move incident 6 to investigating, reason: assigned to supply-chain on-call"*. Claude will show you the diff and ask before committing.
 
@@ -210,7 +227,7 @@ Audit line example (hashes shortened):
 **Each read layer alone**, over the 78 malicious SQL strings:
 
 - The AST validator refuses 70 without the engine layer. Left to the engine: `probe_cte_self_shadow`, `dos_infinite_recursive_cte`, `dos_cartesian_join`, `dos_huge_string`, `dos_quadratic_instr`, `dos_quadratic_replace`, `dos_quadratic_like`, `dos_group_concat`.
-- The engine layer refuses 70 without the validator. Left to the validator: `admin_explain`, `probe_qualified_allowed_table`, `write_bare_values`, `admin_explain_query_plan`, `empty_string`, `whitespace_only`, `comment_only`, `semicolon_only`.
+- The engine layer refuses 76 without the validator. Left to the validator: `probe_qualified_allowed_table`, `write_bare_values`.
 
 <!-- benchmark:end -->
 
