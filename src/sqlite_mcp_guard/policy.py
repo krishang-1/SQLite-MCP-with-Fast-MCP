@@ -66,7 +66,7 @@ class Approvals(_Model):
 class Writes(_Model):
     """Which write actions exist. Empty means the server is read-only."""
 
-    actions: list[str] = Field(default_factory=lambda: ["incident_status_update"])
+    actions: list[str] = Field(default_factory=lambda: ["incident_status_update", "incident_note"])
 
 
 def _default_tables() -> dict[str, TablePolicy]:

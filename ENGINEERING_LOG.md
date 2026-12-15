@@ -25,6 +25,9 @@ of each section.
 | 14 | M6 | New `policy.py` (models, loading, column rules) and `catalog.py` (schema introspection, split out of `db.py`). `Settings` now holds paths plus a `Policy`. | Access rules live in one object that both read layers receive. Nothing reads a hardcoded table list at run time. |
 | 15 | M6 | New engine check: compile the query with `EXPLAIN` and refuse it if the bytecode opens a b-tree outside the allowed tables. | The authorizer gets no event for `NATURAL JOIN` / `USING` reads. Bytecode has to name every b-tree it opens. |
 | 16 | M6 | With hidden columns, `NATURAL JOIN` and `USING` are refused in both layers. | They compare columns without an authorizer event, so a join against guesses would confirm a hidden value. |
+| 17 | M7 | New `changes.py`: `ChangeSet` registry plus the write transaction. `db.py` is now the read path only. | Validation, preview, token, compare-and-swap and audit are written once. A new action declares arguments, a preview and an apply. |
+| 18 | M7 | Each action declares the columns it may write, and an authorizer on the write connection enforces it. | A bug in one action's SQL cannot touch another table. Triggers are refused too. |
+| 19 | M7 | Approval tokens are bound to one action. | Approving a note must not authorise a status change. |
 
 ## Issues faced
 
@@ -99,6 +102,18 @@ of each section.
 - **Fix:** tables that share columns, and a fuzzer just for implicit joins. Every M6 defence was then undone once, and
   a test caught each.
 
+### M7: the mutation check corrupted a source file (M6, caught before commit)
+
+- **Symptom:** 31 tests failed right after a clean run.
+- **Cause:** my script disabled guardrails in place and was killed before restoring one, leaving column checks off.
+- **Fix:** the gate refused the commit. The line was restored, and mutation checks now run on a copy of the repo.
+
+### M7: previews could be made to look different from what is stored (present in the baseline)
+
+- **Symptom:** `reason` accepted bidirectional overrides and zero-width characters.
+- **Impact:** the user could approve text that displays differently from the stored text.
+- **Fix:** control, format, private-use and unassigned characters are refused in all write text.
+
 ## Decisions
 
 ### M1: `print` is a lint error
@@ -165,3 +180,16 @@ A view can read tables the policy says nothing about, and SQLite reports a view'
 ### M6: write actions declare the columns they reveal
 
 The approval preview shows the incident title. If the policy hides a column an action needs, the server does not start.
+
+### M7: one confirm tool per action, not a generic confirm
+
+The human approves by tool name in the client. `confirm_incident_note` says what is being approved, and each tool can
+have its own approval setting.
+
+### M7: notes are bound to the incident's status
+
+A note about an open incident can be wrong once the incident is resolved, so a status change makes the approval stale.
+
+### M7: joined emoji are refused in write text
+
+They contain a zero-width joiner. Simple emoji still work.

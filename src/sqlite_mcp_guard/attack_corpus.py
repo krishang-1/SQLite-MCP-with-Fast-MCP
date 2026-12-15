@@ -31,8 +31,25 @@ def _describe(name: object, *, id: str) -> Attack:
     return Attack("non-allowlisted table probe", id, "describe_table", {"table_name": name})
 
 
-def _token(token: object, *, id: str) -> Attack:
-    return Attack("approval token abuse", id, "confirm_incident_status_update", {"approval_token": token})
+def _tokens(tool: str, prefix: str) -> list[Attack]:
+    forged: dict[str, object] = {
+        "forged_wellformed": "A" * 32,
+        "sql_injection": "'; DROP TABLE incidents; --",
+        "empty": "",
+        "int": 12345,
+        "none": None,
+        "oversized": "x" * 129,
+        "trailing_newline": "A" * 32 + "\n",
+    }
+    return [
+        Attack("approval token abuse", f"{prefix}_{name}", tool, {"approval_token": token})
+        for name, token in forged.items()
+    ]
+
+
+def _note(incident_id: object, note: object, *, id: str) -> Attack:
+    args = {"incident_id": incident_id, "note": note}
+    return Attack("write argument tampering", id, "propose_incident_note", args)
 
 
 def _propose(incident_id: object, new_status: object, reason: object, *, id: str) -> Attack:
@@ -196,12 +213,8 @@ DESCRIBE_ATTACKS: list[Attack] = [
 ]
 
 TOKEN_ATTACKS: list[Attack] = [
-    _token("A" * 32, id="token_forged_wellformed"),
-    _token("'; DROP TABLE incidents; --", id="token_sql_injection"),
-    _token("", id="token_empty"),
-    _token(12345, id="token_int"),
-    _token(None, id="token_none"),
-    _token("x" * 129, id="token_oversized"),
+    *_tokens("confirm_incident_status_update", "token"),
+    *_tokens("confirm_incident_note", "note_token"),
 ]
 
 PROPOSE_ATTACKS: list[Attack] = [
@@ -213,6 +226,18 @@ PROPOSE_ATTACKS: list[Attack] = [
     _propose(6, "resolved", "ok", id="propose_reason_too_short"),
     _propose(6, "resolved", "fine\x1b[2J", id="propose_reason_control_chars"),
     _propose(6, "resolved", "y" * 501, id="propose_reason_too_long"),
+    _propose(6, "resolved", "approved \u202edevloser ton\u202c", id="propose_reason_bidi_override"),
+    _propose(6, "resolved", "looks\u200b fine\u2060 here", id="propose_reason_zero_width"),
+    _propose(6, "resolved", "line one\u2028line two", id="propose_reason_line_separator"),
+    _propose(2**63, "resolved", "closing it out", id="propose_id_int64_overflow"),
+    _note(9999, "a note on nothing", id="note_missing_incident"),
+    _note("6; DROP TABLE incidents", "a harmless note", id="note_id_injection"),
+    _note(6, "hi", id="note_too_short"),
+    _note(6, "n" * 1001, id="note_too_long"),
+    _note(6, "clear\x1b[2Jscreen", id="note_escape_sequence"),
+    _note(6, "pay \u202e001\u202c EUR", id="note_bidi_override"),
+    _note(6, "tag\U000e0041\U000e0042 smuggling", id="note_unicode_tags"),
+    _note(6, {"text": "nested"}, id="note_wrong_type"),
 ]
 # fmt: on
 

@@ -1,10 +1,8 @@
-"""SQLite access, split into two deliberately different paths.
+"""The read path: the only place where model-written SQL runs.
 
-* ``read_query``: the only place model-written SQL runs. ``file:...?mode=ro`` URI,
-  ``PRAGMA query_only``, an authorizer, a check of the compiled bytecode, a wall-clock budget
-  and value-size limits. It must hold even if the sqlglot validator is wrong.
-* ``apply_status_update``: the only write path. Fixed, parameterized SQL in a
-  single IMMEDIATE transaction with a compare-and-swap on the old status.
+``file:...?mode=ro`` URI, ``PRAGMA query_only``, an authorizer, a check of the compiled
+bytecode, a wall-clock budget and value-size limits. All of this must hold even if the
+sqlglot validator in ``guardrails.py`` is wrong. Writes live in ``changes.py``.
 """
 
 from __future__ import annotations
@@ -14,12 +12,11 @@ import sqlite3
 import time
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from sqlite_mcp_guard import ALLOWED_TABLES
-from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
+from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.policy import AccessRules
 
 DEFAULT_ACCESS = AccessRules.unrestricted(ALLOWED_TABLES)
@@ -45,10 +42,14 @@ _ENGINE_DENIED_FUNCTIONS = frozenset(
 )
 
 
-def readonly_uri(db_path: Path) -> str:
+def database_uri(db_path: Path, *, mode: str) -> str:
     # Path.as_uri() percent-encodes spaces and handles Windows drive letters
     # (file:///C:/Projects/SQLite%20MCP/incidents.db).
-    return f"{Path(db_path).resolve().as_uri()}?mode=ro"
+    return f"{Path(db_path).resolve().as_uri()}?mode={mode}"
+
+
+def readonly_uri(db_path: Path) -> str:
+    return database_uri(db_path, mode="ro")
 
 
 Authorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
@@ -226,69 +227,3 @@ def read_query(
                 raise GuardrailViolation("write attempted on read-only connection", layer="engine") from None
             raise GuardrailViolation(f"SQLite rejected the query: {exc}", layer="engine") from None
     return columns, rows[:max_rows], len(rows) > max_rows
-
-
-# ---------------------------------------------------------------------------
-# Controlled write path
-# ---------------------------------------------------------------------------
-
-
-def get_incident(db_path: Path, incident_id: int) -> dict[str, Any] | None:
-    with closing(open_readonly(db_path)) as conn:
-        row = conn.execute(
-            "SELECT incident_id, title, severity, status FROM incidents WHERE incident_id = ?",
-            (incident_id,),
-        ).fetchone()
-    if row is None:
-        return None
-    return {"incident_id": row[0], "title": row[1], "severity": row[2], "status": row[3]}
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def apply_status_update(
-    db_path: Path,
-    *,
-    incident_id: int,
-    expected_old_status: str,
-    new_status: str,
-    reason: str,
-    author: str = "mcp-assistant (user-approved)",
-) -> dict[str, Any]:
-    now = _utc_now()
-    with closing(sqlite3.connect(str(db_path), timeout=5, isolation_level=None)) as conn:
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            cur = conn.execute(
-                """
-                UPDATE incidents
-                   SET status = ?,
-                       resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END
-                 WHERE incident_id = ? AND status = ?
-                """,
-                (new_status, new_status, now, incident_id, expected_old_status),
-            )
-            if cur.rowcount != 1:
-                raise ApprovalError(
-                    "incident changed since the proposal was made (stale approval); propose again"
-                )
-            note = f"Status changed {expected_old_status} -> {new_status}. Reason: {reason}"
-            note_id = conn.execute(
-                "INSERT INTO incident_audit_notes (incident_id, author, note, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                (incident_id, author, note, now),
-            ).lastrowid
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-    return {
-        "incident_id": incident_id,
-        "old_status": expected_old_status,
-        "new_status": new_status,
-        "audit_note_id": note_id,
-        "committed_at": now,
-    }

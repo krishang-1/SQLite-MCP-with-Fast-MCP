@@ -10,6 +10,7 @@ import pytest
 
 from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard import db as dbmod
+from sqlite_mcp_guard.changes import get_incident
 from sqlite_mcp_guard.errors import GuardrailViolation, ToolExecutionError
 from sqlite_mcp_guard.seed import seed_database
 
@@ -178,6 +179,21 @@ def test_reopening_clears_resolved_at(tools):
         )
 
 
+def test_note_happy_path(tools):
+    before = db_digest(tools.db_path)
+    text = "Recount finished: 112 SKUs corrected.\nResync at 02:00 UTC \u2014 no oversell."
+    proposal = tools.propose_incident_note(incident_id=6, note=text)
+    assert proposal["diff"] == {"field": "incident_audit_notes", "old": None, "new": text}
+    assert "confirm_incident_note" in proposal["instructions_for_assistant"]
+    assert db_digest(tools.db_path) == before, "propose must not write"
+
+    committed = tools.confirm_incident_note(approval_token=proposal["approval_token"])
+    assert tools.audit.read_all()[-1]["mutation"] == "incident_audit_notes +1 for incidents[6]"
+    sql = f"SELECT incident_id, author, note FROM incident_audit_notes WHERE note_id = {committed['audit_note_id']}"
+    assert tools.query_readonly(sql=sql)["rows"] == [[6, "mcp-assistant (user-approved)", text]]
+    assert get_incident(tools.db_path, 6)["status"] == "open"
+
+
 def test_propose_noop_transition_is_refused(tools):
     with pytest.raises(GuardrailViolation, match="already"):
         tools.propose_incident_status_update(incident_id=6, new_status="open", reason="no change at all")
@@ -241,7 +257,7 @@ def test_seed_is_idempotent_and_resets_state(tmp_path):
     second = seed_database(path)
     assert first == second and sum(first.values()) >= 40
     assert db_digest(path) == digest
-    assert dbmod.get_incident(path, 6)["status"] == "open"
+    assert get_incident(path, 6)["status"] == "open"
 
 
 def test_readonly_uri_handles_spaces(db_path):

@@ -88,6 +88,8 @@ def test_tools_and_resources_are_registered(session_results):
         "query_readonly",
         "propose_incident_status_update",
         "confirm_incident_status_update",
+        "propose_incident_note",
+        "confirm_incident_note",
     }
     assert session_results["resources"] == {"db://schema", "db://guardrails-policy"}
     assert "CREATE TABLE incidents" in session_results["schema_text"]

@@ -7,9 +7,9 @@ Design notes
 * ``consume`` pops the entry under a lock *before* the write runs, so a token
   can never be redeemed twice, even by concurrent calls, and a failed write
   still burns the token (fail closed).
-* Each proposal binds the incident id, the status observed at proposal time
-  and the new status. The commit is a compare-and-swap on that old status, so
-  an approval for a diff the user saw cannot be applied to a different state.
+* Each token is bound to one action, its exact arguments and the state observed
+  at proposal time. Applying it is a compare-and-swap on that state, so an
+  approval for a diff the user saw cannot be applied to a different state.
 * The store is bounded (``max_pending``) and in-memory: restarting the server
   invalidates every outstanding approval.
 * ``clock`` is injectable so tests can expire tokens without sleeping.
@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from sqlite_mcp_guard.changes import ProposedChange
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
 
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
@@ -35,12 +36,8 @@ def fingerprint(token: str) -> str:
 
 
 @dataclass(frozen=True)
-class PendingUpdate:
-    incident_id: int
-    old_status: str
-    new_status: str
-    reason: str
-    created_at: float
+class _Pending:
+    change: ProposedChange
     expires_at: float
 
 
@@ -54,7 +51,7 @@ class ApprovalStore:
         self.ttl_s = ttl_s
         self.max_pending = max_pending
         self._clock = clock
-        self._pending: dict[str, PendingUpdate] = {}
+        self._pending: dict[str, _Pending] = {}
         self._lock = threading.Lock()
 
     @staticmethod
@@ -70,9 +67,7 @@ class ApprovalStore:
             self._purge_expired(self._clock())
             return len(self._pending)
 
-    def issue(
-        self, *, incident_id: int, old_status: str, new_status: str, reason: str
-    ) -> tuple[str, PendingUpdate]:
+    def issue(self, change: ProposedChange) -> str:
         with self._lock:
             now = self._clock()
             self._purge_expired(now)
@@ -82,11 +77,11 @@ class ApprovalStore:
                     layer="approval",
                 )
             token = secrets.token_urlsafe(24)
-            pending = PendingUpdate(incident_id, old_status, new_status, reason, now, now + self.ttl_s)
-            self._pending[self._key(token)] = pending
-            return token, pending
+            self._pending[self._key(token)] = _Pending(change, now + self.ttl_s)
+            return token
 
-    def consume(self, token: str) -> PendingUpdate:
+    def consume(self, token: str, action: str) -> ProposedChange:
+        """Redeem a token for ``action``. The token is gone afterwards, whatever the outcome."""
         if not isinstance(token, str) or not TOKEN_PATTERN.fullmatch(token):
             raise ApprovalError("malformed approval token")
         with self._lock:
@@ -100,4 +95,7 @@ class ApprovalStore:
                 raise ApprovalError(
                     f"approval token expired (tokens live {self.ttl_s:g}s); propose the change again"
                 )
-            return pending
+            if pending.change.action != action:
+                # Approving one kind of change must never authorise another.
+                raise ApprovalError("approval token belongs to a different action; propose the change again")
+            return pending.change

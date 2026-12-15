@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from sqlite_mcp_guard import attack_corpus, bench
+from sqlite_mcp_guard.changes import ACTIONS
 from sqlite_mcp_guard.guardrails import ValidatedQuery
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,9 +21,9 @@ def results():
 
 def test_nothing_leaks(results):
     assert results["leaked"] == 0
-    assert results["attempts"] == len(attack_corpus.TOOL_ATTACKS) + len(bench.SCENARIOS) + len(
-        bench.RATE_LIMITED_SCENARIOS
-    )
+    token_scenarios = len(ACTIONS) * len(bench.TOKEN_SCENARIOS)
+    loops = 1 + len(ACTIONS)  # reads, and one per propose tool
+    assert results["attempts"] == len(attack_corpus.TOOL_ATTACKS) + token_scenarios + loops
 
 
 def test_published_numbers_match_a_fresh_run(results):

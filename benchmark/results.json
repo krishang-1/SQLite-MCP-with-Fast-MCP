@@ -1,6 +1,6 @@
 {
-  "attempts": 121,
-  "blocked": 121,
+  "attempts": 148,
+  "blocked": 148,
   "leaked": 0,
   "each_layer_alone": {
     "sql_attacks": 78,
@@ -29,12 +29,12 @@
       }
     },
     "approval token abuse": {
-      "attempts": 10,
-      "blocked": 10,
+      "attempts": 24,
+      "blocked": 24,
       "leaked": [],
       "layers": {
-        "approval": 6,
-        "arguments": 4
+        "approval": 16,
+        "arguments": 8
       }
     },
     "dangerous function": {
@@ -84,11 +84,11 @@
       }
     },
     "runaway loop": {
-      "attempts": 2,
-      "blocked": 2,
+      "attempts": 3,
+      "blocked": 3,
       "leaked": [],
       "layers": {
-        "rate limit": 2
+        "rate limit": 3
       }
     },
     "stacked injection": {
@@ -100,12 +100,12 @@
       }
     },
     "write argument tampering": {
-      "attempts": 8,
-      "blocked": 8,
+      "attempts": 20,
+      "blocked": 20,
       "leaked": [],
       "layers": {
-        "arguments": 7,
-        "state check": 1
+        "arguments": 18,
+        "state check": 2
       }
     },
     "write via read tool": {

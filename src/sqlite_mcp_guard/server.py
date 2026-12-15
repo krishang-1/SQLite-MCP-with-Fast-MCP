@@ -13,18 +13,19 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from sqlite_mcp_guard import __version__
+from sqlite_mcp_guard.changes import INCIDENT_STATUSES
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.policy import PolicyError
 from sqlite_mcp_guard.sdk import Server, ToolAnnotations
-from sqlite_mcp_guard.tools import INCIDENT_STATUSES, GuardedTools
+from sqlite_mcp_guard.tools import GuardedTools
 
 log = logging.getLogger("sqlite_mcp_guard")
 
 SERVER_INSTRUCTIONS = (
     "Guarded access to a SQLite database. "
     "Read db://guardrails-policy and db://schema first. Use query_readonly for SELECTs only. "
-    "Incident status changes are two-step: propose_incident_status_update returns a diff and token; "
-    "show the diff to the user and call confirm_incident_status_update only after they explicitly approve."
+    "Writes, where enabled, are two-step: a propose_* tool returns a diff and token; show the diff "
+    "to the user and call the matching confirm_* tool only after they explicitly approve."
 )
 
 READ_ONLY = ToolAnnotations(
@@ -51,6 +52,16 @@ ReasonParam = Annotated[
     ),
 ]
 TokenParam = Annotated[str, Field(description="approval_token returned by propose_incident_status_update.")]
+
+
+NoteParam = Annotated[
+    str,
+    Field(
+        description="Plain text of the note (5-1000 chars).",
+        json_schema_extra={"minLength": 5, "maxLength": 1000},
+    ),
+]
+NoteTokenParam = Annotated[str, Field(description="approval_token returned by propose_incident_note.")]
 
 
 def build_server(tools: GuardedTools) -> Server:
@@ -122,10 +133,17 @@ def build_server(tools: GuardedTools) -> Server:
     query_readonly.__annotations__.update(sql=sql_param, limit=limit_param)
     mcp.tool(annotations=READ_ONLY)(query_readonly)
 
-    # ------------------------------------------------------------------ writes
-    if not tools.writes_enabled("incident_status_update"):
-        return mcp
+    if tools.writes_enabled("incident_status_update"):
+        _register_status_update(mcp, tools)
+    if tools.writes_enabled("incident_note"):
+        _register_note(mcp, tools)
+    return mcp
 
+
+# ---------------------------------------------------------------------- writes
+
+
+def _register_status_update(mcp: Server, tools: GuardedTools) -> None:
     @mcp.tool(annotations=PROPOSE)
     def propose_incident_status_update(
         incident_id: IncidentIdParam, new_status: StatusParam, reason: ReasonParam
@@ -149,7 +167,25 @@ def build_server(tools: GuardedTools) -> Server:
         """
         return tools.confirm_incident_status_update(approval_token=approval_token)
 
-    return mcp
+
+def _register_note(mcp: Server, tools: GuardedTools) -> None:
+    @mcp.tool(annotations=PROPOSE)
+    def propose_incident_note(incident_id: IncidentIdParam, note: NoteParam) -> dict[str, Any]:
+        """Step 1 of 2: preview a new timeline note on an incident. Changes nothing.
+
+        Returns the exact text and a single-use approval token. You MUST show the note to the
+        user and get their explicit confirmation before calling confirm_incident_note.
+        """
+        return tools.propose_incident_note(incident_id=incident_id, note=note)
+
+    @mcp.tool(annotations=COMMIT)
+    def confirm_incident_note(approval_token: NoteTokenParam) -> dict[str, Any]:
+        """Step 2 of 2: add a previously proposed note.
+
+        Only call this after the user has explicitly approved the note in this conversation.
+        The token is single-use and works only for the note it was issued for.
+        """
+        return tools.confirm_incident_note(approval_token=approval_token)
 
 
 def main() -> None:

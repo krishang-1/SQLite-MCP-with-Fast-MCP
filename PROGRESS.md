@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests:  passed (mcp 2.3.0),  passed (mcp 1.30.0); attack cases: 181, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6
+- Tests: 414 passed (mcp 2.3.0), 414 passed (mcp 1.30.0); attack cases: 353, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6, M7
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -55,3 +55,8 @@ propose and confirm. Over-limit calls are audited as blocked.
 `policy.toml` (tables, hidden columns, limits, TTL, rate limits, write actions), selected with
 `SQLITE_MCP_POLICY_PATH`. 32 hidden-column attacks are each refused by the AST layer alone and the engine layer alone.
 The built-in policy keeps the old behaviour.
+
+### Iteration 8: M7 declarative write actions
+
+Write actions are `ChangeSet` classes in a registry. Added `propose_incident_note` / `confirm_incident_note`; the old
+tool names are unchanged. Every token attack runs against every registered action. 414 tests and 353 attack cases pass in both environments.

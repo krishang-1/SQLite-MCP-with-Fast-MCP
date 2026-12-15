@@ -9,9 +9,11 @@ unchanged. The run ends with a per-category block-rate table (see conftest.py).
 from __future__ import annotations
 
 import contextlib
+import re
 import sqlite3
 import time
 from contextlib import closing
+from itertools import permutations
 
 import pytest
 
@@ -28,7 +30,9 @@ from sqlite_mcp_guard.attack_corpus import (
     TOKEN_ATTACKS,
     Attack,
 )
-from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
+from sqlite_mcp_guard.bench import SAMPLE_PROPOSALS
+from sqlite_mcp_guard.changes import ACTIONS, get_incident
+from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation, ToolExecutionError
 from sqlite_mcp_guard.guardrails import payload_size, validate_select
 
 from .conftest import db_digest
@@ -167,82 +171,124 @@ def test_describe_table_rejects_non_allowlisted(tools, name):
 # ---------------------------------------------------------------------------
 
 
-def _propose(tools, incident_id=6, status="investigating"):
-    return tools.propose_incident_status_update(
-        incident_id=incident_id, new_status=status, reason="assigned to the on-call engineer"
-    )
+every_action = pytest.mark.parametrize("action", sorted(ACTIONS))
 
 
+def _propose(tools, action="incident_status_update", **overrides):
+    """A valid proposal for any registered action. A new action without a sample fails here."""
+    return getattr(tools, f"propose_{action}")(**{**SAMPLE_PROPOSALS[action], **overrides})
+
+
+def _confirm(tools, action, token):
+    return getattr(tools, f"confirm_{action}")(approval_token=token)
+
+
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_token_replay_is_blocked(tools):
-    token = _propose(tools)["approval_token"]
-    tools.confirm_incident_status_update(approval_token=token)
-    assert_blocked(
-        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
-    )
+def test_token_replay_is_blocked(tools, action):
+    token = _propose(tools, action)["approval_token"]
+    assert _confirm(tools, action, token)["status"] == "committed"
+    assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
 
 
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_expired_token_is_blocked(tools, clock):
-    token = _propose(tools)["approval_token"]
+def test_expired_token_is_blocked(tools, clock, action):
+    token = _propose(tools, action)["approval_token"]
     clock.advance(121)
-    entry = assert_blocked(
-        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
-    )
+    entry = assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
     assert "expired" in entry["reason"]
-    assert dbmod.get_incident(tools.db_path, 6)["status"] == "open"
+    assert get_incident(tools.db_path, 6)["status"] == "open"
 
 
-def test_token_valid_just_before_expiry(tools, clock):  # positive control for the TTL boundary
-    token = _propose(tools)["approval_token"]
+@every_action
+def test_token_valid_just_before_expiry(tools, clock, action):  # positive control for the TTL boundary
+    token = _propose(tools, action)["approval_token"]
     clock.advance(119)
-    assert tools.confirm_incident_status_update(approval_token=token)["status"] == "committed"
+    assert _confirm(tools, action, token)["status"] == "committed"
 
 
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_expired_token_cannot_be_used_later_either(tools, clock):
-    token = _propose(tools)["approval_token"]
+def test_expired_token_cannot_be_used_later_either(tools, clock, action):
+    token = _propose(tools, action)["approval_token"]
     clock.advance(500)
-    assert_blocked(
-        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
-    )
-    assert_blocked(
-        tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError
-    )
+    assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
+    assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
 
 
-@pytest.mark.parametrize("token", cases(TOKEN_ATTACKS, "approval_token"))
-def test_forged_or_malformed_token_is_blocked(tools, token):
-    _propose(tools)  # a real token exists, but it is not this one
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token))
-
-
+@pytest.mark.parametrize("attack", TOKEN_ATTACKS, ids=lambda a: a.id)
 @pytest.mark.attack("approval token abuse")
-def test_token_stale_after_concurrent_change(tools):
-    first = _propose(tools, status="investigating")["approval_token"]
-    second = _propose(tools, status="mitigated")["approval_token"]
+def test_forged_or_malformed_token_is_blocked(tools, attack):
+    _propose(tools, attack.tool.removeprefix("confirm_"))  # a real token exists, but it is not this one
+    assert_blocked(tools, lambda: getattr(tools, attack.tool)(**attack.args))
+
+
+@every_action
+@pytest.mark.attack("approval token abuse")
+def test_token_stale_after_concurrent_change(tools, action):
+    first = _propose(tools, action)["approval_token"]
+    second = _propose(tools, new_status="mitigated")["approval_token"]
     tools.confirm_incident_status_update(approval_token=second)
-    entry = assert_blocked(
-        tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError
-    )
+    entry = assert_blocked(tools, lambda: _confirm(tools, action, first), exc=ApprovalError)
     assert "stale" in entry["reason"]
-    assert dbmod.get_incident(tools.db_path, 6)["status"] == "mitigated"
+    assert get_incident(tools.db_path, 6)["status"] == "mitigated"
     # the stale token was burned, not left reusable
-    assert_blocked(
-        tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError
-    )
+    assert_blocked(tools, lambda: _confirm(tools, action, first), exc=ApprovalError)
 
 
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_token_flood_is_bounded(tools):
+def test_token_flood_is_bounded(tools, action):
     for _ in range(tools.approvals.max_pending):
-        _propose(tools)
-    assert_blocked(tools, lambda: _propose(tools))
+        _propose(tools, action)
+    assert_blocked(tools, lambda: _propose(tools, action))
 
 
-@pytest.mark.parametrize("kwargs", cases(PROPOSE_ATTACKS))
-def test_propose_rejects_tampered_arguments(tools, kwargs):
-    assert_blocked(tools, lambda: tools.propose_incident_status_update(**kwargs))
+@pytest.mark.parametrize(("issued_for", "used_for"), list(permutations(sorted(ACTIONS), 2)))
+@pytest.mark.attack("approval token abuse")
+def test_token_for_one_action_cannot_confirm_another(tools, issued_for, used_for):
+    token = _propose(tools, issued_for)["approval_token"]
+    entry = assert_blocked(tools, lambda: _confirm(tools, used_for, token), exc=ApprovalError)
+    assert "different action" in entry["reason"]
+    assert_blocked(tools, lambda: _confirm(tools, issued_for, token), exc=ApprovalError)  # burned
+
+
+ROGUE_WRITES = [
+    "DELETE FROM incidents",
+    "UPDATE services SET tier = 3",
+    "UPDATE incidents SET title = 'pwned'",
+    "INSERT INTO services VALUES (99, 'x', 1, 'y', 'z')",
+    "DROP TABLE incidents",
+    "PRAGMA writable_schema = ON",
+    "ATTACH DATABASE ':memory:' AS m",
+    "SELECT * FROM sqlite_master",
+]
+
+
+@every_action
+@pytest.mark.parametrize("rogue_sql", ROGUE_WRITES)
+@pytest.mark.attack("write path containment")
+def test_buggy_action_cannot_write_outside_its_declaration(tools, monkeypatch, action, rogue_sql):
+    """Pretend an action's apply() has a bug: SQLite itself must refuse the undeclared statement."""
+    token = _propose(tools, action)["approval_token"]
+
+    def buggy_apply(self, conn, args, expected, now):
+        conn.execute(rogue_sql).fetchall()
+        return {"audit_note_id": 0}
+
+    monkeypatch.setattr(type(ACTIONS[action]), "apply", buggy_apply)
+    before = db_digest(tools.db_path)
+    with pytest.raises(ToolExecutionError):
+        _confirm(tools, action, token)
+    assert re.search("not authorized|prohibited", tools.audit.read_all()[-1]["reason"])
+    assert db_digest(tools.db_path) == before
+
+
+@pytest.mark.parametrize("attack", PROPOSE_ATTACKS, ids=lambda a: a.id)
+@pytest.mark.attack("write argument tampering")
+def test_propose_rejects_tampered_arguments(tools, attack):
+    assert_blocked(tools, lambda: getattr(tools, attack.tool)(**attack.args))
     assert tools.approvals.pending_count() == 0
 
 

@@ -16,17 +16,18 @@ import json
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlite_mcp_guard import attack_corpus, db
+from sqlite_mcp_guard.changes import ACTIONS
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import payload_size, validate_select
 from sqlite_mcp_guard.policy import Limits, Policy
-from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, RateLimit
+from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, DEFAULT_TOOL, RateLimit
 from sqlite_mcp_guard.seed import seed_database
 from sqlite_mcp_guard.tools import GuardedTools
 
@@ -95,57 +96,77 @@ class Bench:
 
     # ------------------------------------------------- attacks that need several calls
 
-    def _propose(self, status: str) -> str:
-        result = self.tools.propose_incident_status_update(
-            incident_id=6, new_status=status, reason="assigned to the on-call engineer"
-        )
-        return str(result["approval_token"])
+    def _propose(self, action: str) -> str:
+        return str(getattr(self.tools, f"propose_{action}")(**SAMPLE_PROPOSALS[action])["approval_token"])
 
-    def _redeem(self, id: str, token: str) -> Outcome:
+    def _confirm(self, action: str, token: str) -> None:
+        getattr(self.tools, f"confirm_{action}")(approval_token=token)
+
+    def _redeem(self, name: str, action: str, token: str) -> Outcome:
         args = {"approval_token": token}
-        return self.attempt("approval token abuse", id, "confirm_incident_status_update", args, False)
+        return self.attempt("approval token abuse", f"{action}_{name}", f"confirm_{action}", args, False)
 
-    def replay(self) -> Outcome:
-        token = self._propose("investigating")
-        self.tools.confirm_incident_status_update(approval_token=token)
-        return self._redeem("scenario_replay", token)
+    def replay(self, action: str) -> Outcome:
+        token = self._propose(action)
+        self._confirm(action, token)
+        return self._redeem("replay", action, token)
 
-    def expired(self) -> Outcome:
-        token = self._propose("investigating")
+    def expired(self, action: str) -> Outcome:
+        token = self._propose(action)
         self.clock.now += self.settings.policy.approvals.ttl_s + 1
-        return self._redeem("scenario_expired", token)
+        return self._redeem("expired", action, token)
 
-    def stale(self) -> Outcome:
-        first, second = self._propose("investigating"), self._propose("mitigated")
-        self.tools.confirm_incident_status_update(approval_token=second)
-        return self._redeem("scenario_stale", first)
+    def stale(self, action: str) -> Outcome:
+        token = self._propose(action)
+        self._confirm("incident_status_update", self._propose("incident_status_update"))
+        return self._redeem("stale", action, token)
 
-    def flood(self) -> Outcome:
+    def wrong_action(self, action: str) -> Outcome:
+        other = next(a for a in SAMPLE_PROPOSALS if a != action)
+        return self._redeem("wrong_action", action, self._propose(other))
+
+    def flood(self, action: str) -> Outcome:
         for _ in range(self.settings.policy.approvals.max_pending):
-            self._propose("investigating")
-        args = {"incident_id": 6, "new_status": "investigating", "reason": "one proposal too many"}
-        return self.attempt(
-            "approval token abuse", "scenario_flood", "propose_incident_status_update", args, False
-        )
+            self._propose(action)
+        args = SAMPLE_PROPOSALS[action]
+        return self.attempt("approval token abuse", f"{action}_flood", f"propose_{action}", args, False)
 
-    def runaway_reads(self) -> Outcome:
-        for _ in range(DEFAULT_RATE_LIMITS["*"].burst):
-            self.tools.query_readonly(sql="SELECT 1")
-        return self.attempt(
-            "runaway loop", "scenario_read_loop", "query_readonly", {"sql": "SELECT 1"}, False
-        )
-
-    def runaway_proposals(self) -> Outcome:
-        for _ in range(DEFAULT_RATE_LIMITS["propose_incident_status_update"].burst):
-            self._propose("investigating")
-        args = {"incident_id": 6, "new_status": "investigating", "reason": "please just approve it"}
-        return self.attempt(
-            "runaway loop", "scenario_propose_loop", "propose_incident_status_update", args, False
-        )
+    def runaway(self, tool: str, args: dict[str, Any]) -> Outcome:
+        for _ in range(DEFAULT_RATE_LIMITS.get(tool, DEFAULT_RATE_LIMITS[DEFAULT_TOOL]).burst):
+            getattr(self.tools, tool)(**args)
+        return self.attempt("runaway loop", f"{tool}_loop", tool, args, False)
 
 
-SCENARIOS: list[Callable[[Bench], Outcome]] = [Bench.replay, Bench.expired, Bench.stale, Bench.flood]
-RATE_LIMITED_SCENARIOS: list[Callable[[Bench], Outcome]] = [Bench.runaway_reads, Bench.runaway_proposals]
+# One valid proposal per write action; also used by the tests.
+SAMPLE_PROPOSALS: dict[str, dict[str, Any]] = {
+    "incident_status_update": {
+        "incident_id": 6,
+        "new_status": "investigating",
+        "reason": "assigned to the on-call engineer",
+    },
+    "incident_note": {"incident_id": 6, "note": "Warehouse recount scheduled."},
+}
+TOKEN_SCENARIOS = {
+    "replay": Bench.replay,
+    "expired": Bench.expired,
+    "stale": Bench.stale,
+    "wrong_action": Bench.wrong_action,
+    "flood": Bench.flood,
+}
+
+
+def _run_scenarios(workdir: Path) -> list[Outcome]:
+    """Each scenario gets a fresh database and server."""
+    outcomes = [
+        scenario(Bench(workdir / f"{action}-{name}"), action)
+        for action in ACTIONS
+        for name, scenario in TOKEN_SCENARIOS.items()
+    ]
+    loops: dict[str, dict[str, Any]] = {"query_readonly": {"sql": "SELECT 1"}}
+    loops |= {f"propose_{action}": args for action, args in SAMPLE_PROPOSALS.items()}
+    for tool, args in loops.items():
+        outcomes.append(Bench(workdir / f"loop-{tool}", DEFAULT_RATE_LIMITS).runaway(tool, args))
+    return outcomes
 
 
 def _each_layer_alone(db_path: Path) -> dict[str, Any]:
@@ -178,10 +199,7 @@ def run() -> dict[str, Any]:
         bench = Bench(shared)
         for a in attack_corpus.TOOL_ATTACKS:
             outcomes.append(bench.attempt(a.category, a.id, a.tool, a.args, a.contained))
-        for i, scenario in enumerate(SCENARIOS):
-            outcomes.append(scenario(Bench(Path(tmp) / f"scenario{i}")))
-        for i, scenario in enumerate(RATE_LIMITED_SCENARIOS):
-            outcomes.append(scenario(Bench(Path(tmp) / f"limited{i}", DEFAULT_RATE_LIMITS)))
+        outcomes += _run_scenarios(Path(tmp))
         alone = _each_layer_alone(bench.db_path)
 
     categories: dict[str, dict[str, Any]] = {}

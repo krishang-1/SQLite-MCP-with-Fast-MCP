@@ -23,7 +23,7 @@ description = "Append-only timeline notes on incidents, including every status c
 
 # Use `actions = []` for a read-only server, e.g. for any other database.
 [writes]
-actions = ["incident_status_update"]
+actions = ["incident_status_update", "incident_note"]
 
 # Everything below is optional; these are the defaults.
 [limits]
@@ -48,5 +48,13 @@ per_minute = 10
 burst = 5
 
 [rate_limits.confirm_incident_status_update]
+per_minute = 10
+burst = 5
+
+[rate_limits.propose_incident_note]
+per_minute = 10
+burst = 5
+
+[rate_limits.confirm_incident_note]
 per_minute = 10
 burst = 5

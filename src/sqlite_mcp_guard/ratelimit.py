@@ -32,6 +32,8 @@ DEFAULT_RATE_LIMITS: Mapping[str, RateLimit] = {
     DEFAULT_TOOL: RateLimit(per_minute=60, burst=30),
     "propose_incident_status_update": RateLimit(per_minute=10, burst=5),
     "confirm_incident_status_update": RateLimit(per_minute=10, burst=5),
+    "propose_incident_note": RateLimit(per_minute=10, burst=5),
+    "confirm_incident_note": RateLimit(per_minute=10, burst=5),
 }
 
 
