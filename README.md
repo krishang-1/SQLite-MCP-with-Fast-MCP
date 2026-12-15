@@ -150,10 +150,10 @@ One entry (hashes shortened):
 | resource exhaustion | 12 | 12 | 0 | size limit (9), time budget (2), engine (1) |
 | runaway loop | 3 | 3 | 0 | rate limit (3) |
 | stacked injection | 6 | 6 | 0 | AST validator (6) |
-| write argument tampering | 23 | 23 | 0 | arguments (21), state check (2) |
+| write argument tampering | 27 | 27 | 0 | arguments (25), state check (2) |
 | write via read tool | 14 | 14 | 0 | AST validator (14) |
 | writeable CTE | 3 | 3 | 0 | AST validator (3) |
-| **Total** | **152** | **152** | **0** | |
+| **Total** | **156** | **156** | **0** | |
 
 **Each read layer alone**, over the 78 malicious SQL strings:
 

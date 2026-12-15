@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 632 passed (mcp 2.3.0), 632 passed (mcp 1.30.0); attack cases: 550, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, Stretch
+- Tests: 650 passed (mcp 2.3.0), 650 passed (mcp 1.30.0); attack cases: 567, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, Stretch, Final
 - Needs Krishang:
   - Choose a license. The repo is public and has none, so nobody may legally reuse it.
   - Turn on private vulnerability reporting (GitHub: Settings > Security). `SECURITY.md` points to it.
@@ -84,3 +84,9 @@ CI now builds and installs the wheel. 482 tests and 407 attack cases pass in bot
 `python -m sqlite_mcp_guard.redteam` replays the corpus, or a JSONL file, against a real server process. It found two bugs
 that no in-process test could see. Audit entries have a `session_id`, and a test proves that a query reads one snapshot.
 The cost guard was declined. 632 tests and 550 attack cases pass in both environments.
+
+### Iteration 13: final security review
+
+Reviewed the finished build as an attacker: temp-disk exhaustion, invisible text, policy typos, oversized stored text, raw
+JSON-RPC and racing confirmations. The first four were real problems and are fixed. The last two held, apart from
+unknown tool names being echoed back at any length, which is also fixed. 650 tests and 567 attack cases pass in both environments.

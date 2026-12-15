@@ -34,6 +34,7 @@ of each section.
 | 23 | M9 | `GuardrailViolation` and `ToolExecutionError` now derive from an exception class both SDKs pass on to the client. | See the first issue below. |
 | 24 | M9 | `GuardedServer` overrides `call_tool` to audit calls the SDK refuses. | See the second issue below. These calls are rate limited as well. |
 | 25 | Stretch | The whole attack corpus also runs over stdio (`redteam.py`). | The benchmark calls the Python layer. The SDK and the wire format sit in front of it and change things. |
+| 26 | Final | Queries keep temporary data in memory, under a 64 MB limit shared by all SQLite connections in the process. | See the first issue below. The limit also keeps a single sort short enough for the time budget to mean something. |
 
 ## Issues faced
 
@@ -155,6 +156,29 @@ of each section.
 - **Cause:** the SDK converts arguments before our strict models see them. Tests that call the Python layer skip that step.
 - **Fix:** integer parameters are strict in the tool signature too. These refusals are audited as `rejected_call`.
 
+### Final: one query could write about 1 GB of temporary files (present in the baseline)
+
+- **Symptom:** sorting or grouping 60 KB strings used up to 993 MB of disk in its 2 s budget. Nothing limited parallel queries.
+- **First fix:** temporary data in memory with a 256 MB limit. Disk use was gone, but sorting millions of small rows became
+  one 4.4 s step that the time budget cannot interrupt.
+- **Final fix:** a 64 MB limit. The slowest query I tried then took 0.8 s.
+
+### Final: invisible characters still got through (my M7 fix was incomplete)
+
+- **Symptom:** variation selectors, Hangul fillers and blank Braille were accepted in notes.
+- **Cause:** Unicode files them under letters, marks and symbols, and I had only blocked by category.
+- **Impact:** a run of variation selectors can carry a hidden message for the next model that reads the note.
+- **Fix:** they are listed explicitly. Emoji that use a variation selector are refused as well.
+
+### Final: a misspelled tool under `rate_limits` was ignored (from M6)
+
+- **Fix:** the server refuses to start, as it already did for unknown tables and columns.
+
+### Final: write previews had no size limit (present in the baseline)
+
+- **Symptom:** an incident with a 500 KB title produced a 500 KB preview.
+- **Fix:** stored text is clipped to 300 characters in previews.
+
 ## Decisions
 
 ### M1: `print` is a lint error
@@ -260,3 +284,8 @@ The README stays short enough to read. Nothing was dropped from the table.
 
 It would need row counts for every scanned table, and would refuse `a, b LIMIT 10`, which is cheap because SQLite stops early.
 The 2 s budget already stops the expensive cases.
+
+### Final: some limits are documented rather than fixed
+
+Refused calls keep writing to the audit log, and the SDK drops malformed messages without a trace. Both are in `SECURITY.md`.
+Hiding refusals would be worse than a large log.

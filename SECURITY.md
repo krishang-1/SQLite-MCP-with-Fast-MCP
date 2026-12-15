@@ -22,7 +22,7 @@ Open a private report under **Security > Report a vulnerability** on GitHub. If 
 | Reading other tables | `sqlite_master`, decoy CTEs, `pragma_table_info()` | Scope-aware table check, authorizer, check of the compiled bytecode | ids `probe_*`, `test_fuzz.py` |
 | Reading hidden columns | `SELECT *`, `NATURAL JOIN`, rowid aliases | Column check in the AST, and again in the engine | `test_policy.py` |
 | Dangerous functions | `load_extension`, `randomblob(1e9)` | Function denylist in both layers, extensions off | ids `func_*` |
-| Resource exhaustion | recursive CTE, `replace()` on huge strings | Time budget, 64 KB value limit, 256-byte `LIKE` patterns | ids `dos_*` |
+| Resource exhaustion | recursive CTE, `replace()` on huge strings | Time budget, 64 KB value limit, 256-byte `LIKE` patterns, 64 MB of memory and no temporary files | ids `dos_*`, `test_temporary_data_is_bounded` |
 | Flooding the context window | `limit=5000`, huge cells, long column names | 50 rows, 8 KB, clipped cells and names | ids `limit_*`, `cap_*` |
 | Differences between the code and the wire | the SDK turning `true` into `1` | The whole corpus is replayed over stdio | `test_redteam.py` |
 | Runaway agent loop | hundreds of calls a minute | Per-tool rate limits | `test_ratelimit.py` |
@@ -43,7 +43,8 @@ Open a private report under **Security > Report a vulnerability** on GitHub. If 
 - **Visible data can be read in full.** Limits apply per call. A model can page through every allowed row, up to the rate limit.
 - **The audit chain is not keyed.** Someone who can rewrite all audit files can rebuild the chain. Store the head hash elsewhere and check it with `sqlite-mcp-audit verify --expect-head HASH`.
 - **The audit log contains query text**, including any values the model put there. Protect it like the database.
-- **Only known resources and prompts are audited.** The SDK refuses unknown resource addresses and prompt names without a log entry. They reach no data.
-- **The time budget is checked between bytecode steps.** A single SQLite function call cannot be interrupted, which is why value and pattern sizes are limited.
+- **A few refusals are not audited.** The SDK drops unknown resource addresses, unknown prompt names and messages that are not valid JSON-RPC before this server sees them. They reach no data.
+- **Refused calls still write to the log.** A client that loops fast enough can fill the disk with audit entries, because dropping them would hide the attack.
+- **The time budget is checked between bytecode steps.** A single function call or sort cannot be interrupted, which is why value sizes, pattern sizes and memory are limited. Queries that sort more than about 64 MB are refused.
 - **Rate limits and tokens are per server process.** They reset on restart.
 - **Anyone with the same OS account** can open the database file directly. File permissions are outside the scope of this server.

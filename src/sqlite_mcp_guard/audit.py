@@ -40,6 +40,7 @@ log = logging.getLogger("sqlite_mcp_guard")  # configured to stderr in server.ma
 
 Status = Literal["allowed", "blocked", "error"]
 
+AUDITED_TOOLS: set[str] = set()  # filled by the decorators; the names a rate limit can refer to
 MAX_ARG_CHARS = 500
 MAX_REASON_CHARS = 1000
 
@@ -287,6 +288,8 @@ def audited(
     * anything else -> ``error``; re-raised as a generic ``ToolExecutionError``.
     """
 
+    AUDITED_TOOLS.add(tool)
+
     def decorator(fn: ToolMethod[S, P]) -> ToolMethod[S, P]:
         @functools.wraps(fn)
         def wrapper(self: S, /, *args: P.args, **kwargs: P.kwargs) -> dict[str, Any]:
@@ -302,6 +305,8 @@ def audited_async(
     tool: str, redact: Callable[[dict[str, Any]], dict[str, Any]] = _default_redact
 ) -> Callable[[AsyncToolMethod[S, P]], AsyncToolMethod[S, P]]:
     """``audited`` for coroutine methods. Time spent waiting for the user counts as latency."""
+
+    AUDITED_TOOLS.add(tool)
 
     def decorator(fn: AsyncToolMethod[S, P]) -> AsyncToolMethod[S, P]:
         @functools.wraps(fn)

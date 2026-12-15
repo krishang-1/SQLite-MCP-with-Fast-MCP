@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sqlite3
 import subprocess
@@ -17,6 +18,7 @@ from sqlite_mcp_guard.db import read_query
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import validate_select
 from sqlite_mcp_guard.policy import Policy, PolicyError, TablePolicy, Writes, load_policy
+from sqlite_mcp_guard.ratelimit import RateLimit
 from sqlite_mcp_guard.tools import GuardedTools
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "policy.example.toml"
@@ -289,3 +291,11 @@ def test_env_overrides_still_apply(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_MCP_APPROVAL_TTL_S", "30")
     policy = Settings.from_env().policy
     assert (policy.limits.query_timeout_s, policy.approvals.ttl_s) == (0.7, 30.0)
+
+
+def test_rate_limit_for_an_unknown_tool_stops_the_server(settings):
+    """A misspelled name would otherwise leave the real tool on the default limit, silently."""
+    limits = {"*": RateLimit(60, 30), "query_readnly": RateLimit(1, 1)}
+    policy = settings.policy.model_copy(update={"rate_limits": limits})
+    with pytest.raises(PolicyError, match="query_readnly"):
+        GuardedTools(dataclasses.replace(settings, policy=policy))

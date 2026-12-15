@@ -20,12 +20,14 @@
 - Long column names bypassed the 8 KB output cap, and many small cells could more than double it.
 - The SDK converted `true` and numeric strings to integers before the strict checks saw them.
 - Some malformed input was refused without an audit entry, as were unknown tools and wrong argument types.
+- Sorting or grouping large values could write about 1 GB of temporary files per query.
+- Stored text of any length appeared in full in write previews.
 - Write text could contain invisible characters, so a preview could read differently from what was stored.
 - With `mcp` 2.x the model did not see why a call was refused.
 
 ### Changed
 
-- Values larger than 64 KB and `LIKE` patterns longer than 256 bytes are refused in queries.
+- Values larger than 64 KB and `LIKE` patterns longer than 256 bytes are refused in queries, and so are queries that need more than 64 MB of memory.
 - Approval tokens work for one action only.
 
 ## 0.1.0 (2026-12-15)

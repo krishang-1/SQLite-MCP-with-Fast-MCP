@@ -61,6 +61,12 @@ MAX_VALUE_BYTES = 64 * 1024
 MAX_LIKE_PATTERN_BYTES = 256
 
 
+# Sorting and grouping would otherwise spill to temporary files, about 1 GB in two seconds.
+# Keeping them in memory needs a limit, which also bounds the sort itself: it is a single step that
+# the time budget cannot interrupt. All SQLite connections in the process share the limit.
+MAX_HEAP_BYTES = 64 * 1024 * 1024
+
+
 def _real_object_names(conn: sqlite3.Connection) -> frozenset[str]:
     """Every name that resolves to stored or virtual data, lower-cased."""
     names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
@@ -174,6 +180,8 @@ def open_readonly(db_path: Path) -> sqlite3.Connection:
         raise FileNotFoundError(f"database not found: {db_path}")
     conn = sqlite3.connect(readonly_uri(db_path), uri=True, check_same_thread=False)
     conn.execute("PRAGMA query_only = ON")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute(f"PRAGMA hard_heap_limit = {MAX_HEAP_BYTES}")
     return conn
 
 
@@ -204,6 +212,8 @@ def read_query(
             cur = conn.execute(sql)
             columns = [d[0] for d in (cur.description or [])]
             rows = cur.fetchmany(max_rows + 1)  # SQLite steps lazily; never materialises the rest
+        except MemoryError:
+            raise GuardrailViolation("query needs too much memory", layer="size limit") from None
         except ValueError as exc:  # sqlite3 refuses embedded NUL characters itself
             raise GuardrailViolation(f"rejected by sqlite3: {exc}", layer="engine") from None
         except sqlite3.Warning as exc:  # "You can only execute one statement at a time."

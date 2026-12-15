@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from sqlite_mcp_guard import db
 from sqlite_mcp_guard.approval import ApprovalStore, fingerprint
-from sqlite_mcp_guard.audit import AuditLogger, audited, audited_async, loggable
+from sqlite_mcp_guard.audit import AUDITED_TOOLS, AuditLogger, audited, audited_async, loggable
 from sqlite_mcp_guard.catalog import access_rules, load_catalog
 from sqlite_mcp_guard.changes import (
     ACTIONS,
@@ -163,6 +163,8 @@ class GuardedTools:
         self._catalog = load_catalog(settings.db_path, self.policy.tables)
         self._access = access_rules(self._catalog)
         self._check_write_actions()
+        if unknown := sorted(self.policy.rate_limits.keys() - AUDITED_TOOLS - {DEFAULT_TOOL}):
+            raise PolicyError(f"rate_limits names unknown tools: {', '.join(unknown)}")
 
     @property
     def db_path(self) -> Path:
@@ -337,7 +339,7 @@ class GuardedTools:
     @audited("rejected_call", redact=_redact_rejected)
     def reject_call(self, *, requested_tool: str, arguments: object, reason: str) -> dict[str, Any]:
         """Record a call that the MCP SDK refused before it reached a method of this class."""
-        raise GuardrailViolation(reason, layer="arguments")
+        raise GuardrailViolation(reason[:300], layer="arguments")  # it can quote the model at any length
 
     # -------------------------------------------------------------- resources
 

@@ -8,10 +8,14 @@ unchanged. The run ends with a per-category block-rate table (see conftest.py).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import dataclasses
+import json
 import re
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from itertools import permutations
 
@@ -34,6 +38,7 @@ from sqlite_mcp_guard.bench import SAMPLE_PROPOSALS
 from sqlite_mcp_guard.changes import ACTIONS, get_incident
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation, ToolExecutionError
 from sqlite_mcp_guard.guardrails import payload_size, validate_select
+from sqlite_mcp_guard.tools import GuardedTools
 
 from .conftest import db_digest
 
@@ -332,3 +337,73 @@ def test_resource_and_prompt_accept_only_plain_numbers(tools, method, value):
 @pytest.mark.attack("resource / prompt argument tampering")
 def test_unknown_incident_resource_is_refused(tools):
     assert_blocked(tools, lambda: tools.incident_resource(incident_id="9999"))
+
+
+JOINED = "FROM deployments a, deployments b, deployments c, deployments d, deployments e"
+BIG = "printf('%.*c', 60000, 'x')"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT {BIG} AS v {JOINED} ORDER BY random()",
+        f"SELECT {BIG} || random() AS v, count(*) {JOINED} GROUP BY v",
+        f"WITH m AS MATERIALIZED (SELECT {BIG} AS v {JOINED}) SELECT count(*) FROM m, m AS n",
+        f"SELECT a.version {JOINED} ORDER BY random()",
+    ],
+    ids=["sort", "group", "materialize", "sort_many_small_rows"],
+)
+@pytest.mark.attack("resource exhaustion")
+def test_temporary_data_is_bounded(settings, sql):
+    """Without the heap limit these write about 500 MB a second to temporary files."""
+    limits = settings.policy.limits.model_copy(update={"query_timeout_s": 10.0})
+    policy = settings.policy.model_copy(update={"limits": limits})
+    tools = GuardedTools(dataclasses.replace(settings, policy=policy))
+    entry = assert_blocked(tools, lambda: tools.query_readonly(sql=sql))
+    assert entry["reason"] == "query needs too much memory"
+    assert tools.query_readonly(sql="SELECT title FROM incidents ORDER BY title")["row_count"] == 14
+
+
+@every_action
+@pytest.mark.attack("limit bypass")
+def test_huge_stored_text_does_not_flood_the_preview(tools, action):
+    with closing(sqlite3.connect(tools.db_path)) as conn, conn:
+        conn.execute("UPDATE incidents SET title = ? WHERE incident_id = 6", ("A" * 500_000,))
+    proposal = _propose(tools, action)
+    assert len(json.dumps(proposal)) < tools.policy.limits.max_output_bytes
+    assert _confirm(tools, action, proposal["approval_token"])["status"] == "committed"
+
+
+@every_action
+@pytest.mark.attack("approval token abuse")
+def test_racing_confirmations_commit_once(settings, clock, action):
+    """Half of the threads use the token flow, half the elicitation flow, all with one token."""
+    policy = settings.policy.model_copy(update={"rate_limits": {}})
+    tools = GuardedTools(dataclasses.replace(settings, policy=policy), clock=clock)
+    token = _propose(tools, action)["approval_token"]
+    with_user = getattr(tools, f"confirm_{action}_with_user")
+
+    async def approve(message):
+        return True
+
+    def attempt(number):
+        try:
+            if number % 2:
+                asyncio.run(with_user(approval_token=token, ask=approve))
+            else:
+                _confirm(tools, action, token)
+        except ApprovalError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        assert sum(pool.map(attempt, range(12))) == 1
+
+
+@pytest.mark.attack("limit bypass")
+def test_refusal_of_a_huge_tool_name_is_short(tools):
+    reason = "Unknown tool: " + "t" * 1_000_000
+    with pytest.raises(GuardrailViolation) as caught:
+        tools.reject_call(requested_tool="t" * 1_000_000, arguments={}, reason=reason)
+    assert len(str(caught.value)) <= 300
+    assert len(json.dumps(tools.audit.last_entry)) < 2_000
