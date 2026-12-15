@@ -15,6 +15,7 @@ JSON-RPC frames only, and a stray print would corrupt the session.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -22,7 +23,8 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Concatenate, Literal, ParamSpec, Protocol, TypeVar
@@ -52,6 +54,7 @@ class ToolHost(Protocol):
 S = TypeVar("S", bound=ToolHost)
 P = ParamSpec("P")
 ToolMethod = Callable[Concatenate[S, P], dict[str, Any]]
+AsyncToolMethod = Callable[Concatenate[S, P], Awaitable[dict[str, Any]]]
 
 
 class AuditLogger:
@@ -220,6 +223,58 @@ def _default_redact(kwargs: dict[str, Any]) -> dict[str, Any]:
     return {key: _loggable(value) for key, value in kwargs.items()}
 
 
+@contextmanager
+def _audited_call(
+    host: ToolHost, tool: str, safe_args: dict[str, Any]
+) -> Iterator[Callable[[dict[str, Any]], dict[str, Any]]]:
+    """Shared body of the sync and async wrappers. Yields the function that logs a success."""
+    start = time.perf_counter()
+
+    def record(status: Status, reason: str | None, **fields: Any) -> None:  # noqa: ANN401
+        latency_ms = (time.perf_counter() - start) * 1000
+        fields.setdefault("row_count", None)
+        try:
+            host.audit.record(
+                tool=tool, status=status, reason=reason, latency_ms=latency_ms, args=safe_args, **fields
+            )
+        except OSError:  # its message would show the model a file path
+            log.exception("could not write the audit entry for %s (%s)", tool, status)
+            raise ToolExecutionError(
+                f"{tool}: the call ended as '{status}' but could not be audited"
+            ) from None
+
+    def succeed(result: dict[str, Any]) -> dict[str, Any]:
+        # Tools may attach audit-only fields under "_audit"; they never reach the model.
+        extra = result.pop("_audit", None)
+        record("allowed", None, row_count=result.get("row_count"), extra=extra)
+        return result
+
+    try:
+        host.audit.check_writable()  # fail closed: never act if the action cannot be recorded
+    except OSError:
+        log.exception("audit log is not writable; refusing %s", tool)
+        raise ToolExecutionError(f"{tool} refused: the audit log is unavailable") from None
+    try:
+        host.limiter.check(tool)  # inside the audited block, so refusals are logged too
+        yield succeed
+    except ToolExecutionError:
+        raise
+    except asyncio.CancelledError:  # the client gave up, e.g. while the user was deciding
+        record("blocked", "cancelled by the client", layer="user decision")
+        raise
+    except ValidationError as exc:
+        reason = summarize_validation_error(exc)
+        record("blocked", reason, layer="arguments")
+        raise GuardrailViolation(reason, layer="arguments") from None
+    except GuardrailViolation as exc:
+        record("blocked", str(exc), layer=exc.layer)
+        raise
+    except Exception as exc:
+        log.exception("tool %s failed", tool)
+        record("error", f"{type(exc).__name__}: {exc}")
+        raise ToolExecutionError(f"{tool} failed due to an internal error; see server logs") from None
+
+
 def audited(
     tool: str, redact: Callable[[dict[str, Any]], dict[str, Any]] = _default_redact
 ) -> Callable[[ToolMethod[S, P]], ToolMethod[S, P]]:
@@ -233,53 +288,24 @@ def audited(
     def decorator(fn: ToolMethod[S, P]) -> ToolMethod[S, P]:
         @functools.wraps(fn)
         def wrapper(self: S, /, *args: P.args, **kwargs: P.kwargs) -> dict[str, Any]:
-            audit = self.audit
-            start = time.perf_counter()
-            safe_args = redact(dict(kwargs))
-            try:
-                audit.check_writable()  # fail closed: never act if the action cannot be recorded
-            except OSError:
-                log.exception("audit log is not writable; refusing %s", tool)
-                raise ToolExecutionError(f"{tool} refused: the audit log is unavailable") from None
+            with _audited_call(self, tool, redact(dict(kwargs))) as succeed:
+                return succeed(fn(self, *args, **kwargs))
 
-            def done(
-                status: Status,
-                reason: str | None,
-                rows: int | None = None,
-                layer: Layer | None = None,
-                extra: dict[str, Any] | None = None,
-            ) -> None:
-                audit.record(
-                    tool=tool,
-                    status=status,
-                    reason=reason,
-                    layer=layer,
-                    row_count=rows,
-                    latency_ms=(time.perf_counter() - start) * 1000,
-                    args=safe_args,
-                    extra=extra,
-                )
+        return wrapper
 
-            try:
-                self.limiter.check(tool)  # inside the audited block, so refusals are logged too
-                result = fn(self, *args, **kwargs)
-            except ValidationError as exc:
-                reason = summarize_validation_error(exc)
-                done("blocked", reason, layer="arguments")
-                raise GuardrailViolation(reason, layer="arguments") from None
-            except GuardrailViolation as exc:
-                done("blocked", str(exc), layer=exc.layer)
-                raise
-            except Exception as exc:
-                log.exception("tool %s failed", tool)
-                done("error", f"{type(exc).__name__}: {exc}")
-                raise ToolExecutionError(f"{tool} failed due to an internal error; see server logs") from None
+    return decorator
 
-            rows = result.get("row_count")
-            # Tools may attach audit-only fields under "_audit"; they never reach the model.
-            extra = result.pop("_audit", None)
-            done("allowed", None, rows, extra=extra)
-            return result
+
+def audited_async(
+    tool: str, redact: Callable[[dict[str, Any]], dict[str, Any]] = _default_redact
+) -> Callable[[AsyncToolMethod[S, P]], AsyncToolMethod[S, P]]:
+    """``audited`` for coroutine methods. Time spent waiting for the user counts as latency."""
+
+    def decorator(fn: AsyncToolMethod[S, P]) -> AsyncToolMethod[S, P]:
+        @functools.wraps(fn)
+        async def wrapper(self: S, /, *args: P.args, **kwargs: P.kwargs) -> dict[str, Any]:
+            with _audited_call(self, tool, redact(dict(kwargs))) as succeed:
+                return succeed(await fn(self, *args, **kwargs))
 
         return wrapper
 

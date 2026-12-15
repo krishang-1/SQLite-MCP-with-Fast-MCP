@@ -17,6 +17,7 @@ Layer = Literal[
     "size limit",
     "output caps",
     "approval",
+    "user decision",
     "rate limit",
     "state check",  # the target row is missing or already has the requested value
 ]

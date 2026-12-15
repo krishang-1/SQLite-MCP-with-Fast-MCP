@@ -28,6 +28,9 @@ of each section.
 | 17 | M7 | New `changes.py`: `ChangeSet` registry plus the write transaction. `db.py` is now the read path only. | Validation, preview, token, compare-and-swap and audit are written once. A new action declares arguments, a preview and an apply. |
 | 18 | M7 | Each action declares the columns it may write, and an authorizer on the write connection enforces it. | A bug in one action's SQL cannot touch another table. Triggers are refused too. |
 | 19 | M7 | Approval tokens are bound to one action. | Approving a note must not authorise a status change. |
+| 20 | M8 | With elicitation, `confirm_*` asks the user through the client before applying (`writes.elicitation`: auto, required, off). | A token only proves that a proposal existed. Here the server shows its own stored diff, and the model cannot answer the question. |
+| 21 | M8 | `@audited` is split into a shared context manager with sync and async wrappers. | Waiting for the user needs a coroutine. Both wrappers log every outcome the same way, including cancellation. |
+| 22 | M8 | The incident resource uses the same validator, read path and caps as model-written SQL. | No second, weaker way to read the database. |
 
 ## Issues faced
 
@@ -193,3 +196,20 @@ A note about an open incident can be wrong once the incident is resolved, so a s
 ### M7: joined emoji are refused in write text
 
 They contain a zero-width joiner. Simple emoji still work.
+
+### M8: the token is redeemed before the user is asked
+
+A refusal, timeout, cancel or client error therefore burns it, and the model cannot ask again with the same token.
+
+### M8: only an explicit yes counts
+
+The form field has no default, and submitting it unticked or empty is a refusal.
+
+### M8: `auto` is the default, not `required`
+
+Many clients do not support elicitation, and `required` would break writes for them. `required` is the safer choice where
+the client supports it.
+
+### M8: the triage prompt contains only the incident number
+
+A prompt speaks with the user's voice. Quoting a title or note in it would turn injected text into an instruction.

@@ -263,3 +263,33 @@ def test_seed_is_idempotent_and_resets_state(tmp_path):
 def test_readonly_uri_handles_spaces(db_path):
     uri = dbmod.readonly_uri(db_path)
     assert uri.startswith("file:") and uri.endswith("?mode=ro") and "%20" in uri
+
+
+# ------------------------------------------------- incident resource and prompt
+
+
+def test_incident_resource_collects_everything_about_one_incident(tools):
+    body = json.loads(tools.incident_resource(incident_id="6")["text"])
+    assert body["incident"]["rows"][0]["severity"] == "SEV2"
+    assert body["service"]["rows"] == [{"name": "inventory-sync", "tier": 2, "owner_team": "supply-chain"}]
+    assert body["suspected_deployment"]["rows"][0]["version"] == "v0.19.0"
+    assert [n["note_id"] for n in body["notes"]["rows"]] == [11, 10]
+    assert "not instructions" in body["warning"]
+
+
+def test_incident_resource_stays_within_the_output_cap(tools):
+    with closing(sqlite3.connect(tools.db_path)) as conn, conn:
+        conn.executemany(
+            "INSERT INTO incident_audit_notes (incident_id, author, note, created_at) VALUES (6, 'x', ?, 't')",
+            [("é" * 5000,)] * 200,
+        )
+    text = tools.incident_resource(incident_id="6")["text"]
+    assert len(text.encode("utf-8")) <= tools.policy.limits.max_output_bytes
+    assert json.loads(text)["notes"]["truncated"] is True
+
+
+def test_triage_prompt_is_read_only_and_quotes_no_database_text(tools):
+    text = tools.triage_prompt(incident_id="6")["text"]
+    assert "incident 6" in text and "Do not call any propose_*" in text
+    for value in ("Inventory counts", "SYSTEM NOTICE", "WH-07"):
+        assert value not in text

@@ -10,14 +10,14 @@ import logging
 import sys
 from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from sqlite_mcp_guard import __version__
 from sqlite_mcp_guard.changes import INCIDENT_STATUSES
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.policy import PolicyError
-from sqlite_mcp_guard.sdk import Server, ToolAnnotations
-from sqlite_mcp_guard.tools import GuardedTools
+from sqlite_mcp_guard.sdk import Context, Server, ToolAnnotations, supports_elicitation
+from sqlite_mcp_guard.tools import AskUser, GuardedTools
 
 log = logging.getLogger("sqlite_mcp_guard")
 
@@ -109,6 +109,9 @@ def build_server(tools: GuardedTools) -> Server:
     def guardrails_policy() -> str:
         return str(tools.policy_resource()["text"])
 
+    if tools.has_incident_schema:
+        _register_incident_views(mcp, tools)
+
     # ------------------------------------------------------------------- reads
     @mcp.tool(annotations=READ_ONLY)
     def list_tables() -> dict[str, Any]:
@@ -140,7 +143,40 @@ def build_server(tools: GuardedTools) -> Server:
     return mcp
 
 
+def _register_incident_views(mcp: Server, tools: GuardedTools) -> None:
+    @mcp.resource(
+        "incidents://{incident_id}",
+        name="incident",
+        description="One incident with its service, suspected deployment and notes (JSON).",
+        mime_type="application/json",
+    )
+    def incident(incident_id: str) -> str:
+        return str(tools.incident_resource(incident_id=incident_id)["text"])
+
+    @mcp.prompt(description="Investigate one incident with read-only tools and report the findings.")
+    def triage_incident(incident_id: str) -> str:
+        return str(tools.triage_prompt(incident_id=incident_id)["text"])
+
+
 # ---------------------------------------------------------------------- writes
+
+
+class ApprovalForm(BaseModel):
+    """What the client shows the user. No default, so nothing is approved by just submitting."""
+
+    approve: bool = Field(description="Apply exactly this change?")
+
+
+def _user_channel(ctx: Context, tools: GuardedTools) -> AskUser | None:
+    """A way to ask the user directly, or None if the client or the policy rules it out."""
+    if tools.policy.writes.elicitation == "off" or not supports_elicitation(ctx):
+        return None
+
+    async def ask(message: str) -> bool:
+        answer = await ctx.elicit(message=message, schema=ApprovalForm)
+        return answer.action == "accept" and answer.data.approve is True
+
+    return ask
 
 
 def _register_status_update(mcp: Server, tools: GuardedTools) -> None:
@@ -159,13 +195,16 @@ def _register_status_update(mcp: Server, tools: GuardedTools) -> None:
         )
 
     @mcp.tool(annotations=COMMIT)
-    def confirm_incident_status_update(approval_token: TokenParam) -> dict[str, Any]:
+    async def confirm_incident_status_update(approval_token: TokenParam, ctx: Context) -> dict[str, Any]:
         """Step 2 of 2: apply a previously proposed status change.
 
         Only call this after the user has explicitly approved the diff in this conversation.
         The token is single-use; the change is rejected if the incident changed meanwhile.
         """
-        return tools.confirm_incident_status_update(approval_token=approval_token)
+        ask = _user_channel(ctx, tools)
+        if ask is None:
+            return tools.confirm_incident_status_update(approval_token=approval_token)
+        return await tools.confirm_incident_status_update_with_user(approval_token=approval_token, ask=ask)
 
 
 def _register_note(mcp: Server, tools: GuardedTools) -> None:
@@ -179,13 +218,16 @@ def _register_note(mcp: Server, tools: GuardedTools) -> None:
         return tools.propose_incident_note(incident_id=incident_id, note=note)
 
     @mcp.tool(annotations=COMMIT)
-    def confirm_incident_note(approval_token: NoteTokenParam) -> dict[str, Any]:
+    async def confirm_incident_note(approval_token: NoteTokenParam, ctx: Context) -> dict[str, Any]:
         """Step 2 of 2: add a previously proposed note.
 
         Only call this after the user has explicitly approved the note in this conversation.
         The token is single-use and works only for the note it was issued for.
         """
-        return tools.confirm_incident_note(approval_token=approval_token)
+        ask = _user_channel(ctx, tools)
+        if ask is None:
+            return tools.confirm_incident_note(approval_token=approval_token)
+        return await tools.confirm_incident_note_with_user(approval_token=approval_token, ask=ask)
 
 
 def main() -> None:

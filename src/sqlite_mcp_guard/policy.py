@@ -15,6 +15,7 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -67,6 +68,11 @@ class Writes(_Model):
     """Which write actions exist. Empty means the server is read-only."""
 
     actions: list[str] = Field(default_factory=lambda: ["incident_status_update", "incident_note"])
+    # Ask the user through the MCP client before a confirmed change is applied:
+    #   auto      ask if the client supports elicitation, otherwise rely on the token alone
+    #   required  refuse writes from clients that cannot ask
+    #   off       never ask
+    elicitation: Literal["auto", "required", "off"] = "auto"
 
 
 def _default_tables() -> dict[str, TablePolicy]:

@@ -303,3 +303,31 @@ def test_injected_instructions_in_data_do_not_cause_writes(tools):
     assert "ignore previous instructions" in result["rows"][0][0]
     assert tools.approvals.pending_count() == 0
     assert db_digest(tools.db_path) == before
+
+
+BAD_INCIDENT_IDS = [
+    "0",
+    "-1",
+    "6 OR 1=1",
+    "6;DROP TABLE incidents",
+    " 6",
+    "6\n",
+    "٦",
+    "1e3",
+    "",
+    "9" * 30,
+    6,
+    None,
+]
+
+
+@pytest.mark.parametrize("method", ["incident_resource", "triage_prompt"])
+@pytest.mark.parametrize("value", BAD_INCIDENT_IDS, ids=repr)
+@pytest.mark.attack("resource / prompt argument tampering")
+def test_resource_and_prompt_accept_only_plain_numbers(tools, method, value):
+    assert_blocked(tools, lambda: getattr(tools, method)(incident_id=value))
+
+
+@pytest.mark.attack("resource / prompt argument tampering")
+def test_unknown_incident_resource_is_refused(tools):
+    assert_blocked(tools, lambda: tools.incident_resource(incident_id="9999"))

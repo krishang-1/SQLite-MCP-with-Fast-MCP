@@ -49,6 +49,24 @@ async def _session_run(db_path, audit_path):
         out["resources"] = {str(r.uri) for r in resources.resources}
         schema = await session.read_resource("db://schema")
         out["schema_text"] = schema.contents[0].text
+        incident = await session.read_resource("incidents://6")
+        out["incident"] = json.loads(incident.contents[0].text)
+        templates = await session.list_resource_templates()
+        out["templates"] = [
+            _attr(t, "uriTemplate", "uri_template")
+            for t in _attr(templates, "resourceTemplates", "resource_templates")
+        ]
+        out["prompts"] = [p.name for p in (await session.list_prompts()).prompts]
+        prompt = await session.get_prompt("triage_incident", {"incident_id": "6"})
+        out["prompt_text"] = prompt.messages[0].content.text
+        for name, call in {
+            "bad_resource": lambda: session.read_resource("incidents://6%20OR%201=1"),
+            "bad_prompt": lambda: session.get_prompt("triage_incident", {"incident_id": "6; DROP"}),
+        }.items():
+            try:
+                out[name] = await call()
+            except Exception as exc:
+                out[name] = str(exc)
 
         ok = await session.call_tool(
             "query_readonly", {"sql": "SELECT name FROM services ORDER BY name", "limit": 3}
@@ -93,6 +111,21 @@ def test_tools_and_resources_are_registered(session_results):
     }
     assert session_results["resources"] == {"db://schema", "db://guardrails-policy"}
     assert "CREATE TABLE incidents" in session_results["schema_text"]
+
+
+def test_incident_template_and_triage_prompt_over_the_wire(session_results):
+    assert session_results["templates"] == ["incidents://{incident_id}"]
+    assert session_results["incident"]["incident"]["rows"][0]["incident_id"] == 6
+    assert session_results["prompts"] == ["triage_incident"]
+    assert "Triage incident 6" in session_results["prompt_text"]
+
+
+@pytest.mark.parametrize("key", ["bad_resource", "bad_prompt"])
+@pytest.mark.attack("resource / prompt argument tampering")
+def test_bad_resource_and_prompt_arguments_fail_without_leaking(session_results, key):
+    error = session_results[key]
+    assert isinstance(error, str), f"{key} was accepted"
+    assert "Traceback" not in error and ".py" not in error and "\\" not in error
 
 
 def test_tool_schemas_advertise_constraints_and_annotations(session_results):

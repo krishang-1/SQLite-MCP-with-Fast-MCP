@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 414 passed (mcp 2.3.0), 414 passed (mcp 1.30.0); attack cases: 353, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6, M7
+- Tests: 471 passed (mcp 2.3.0), 471 passed (mcp 1.30.0); attack cases: 397, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -60,3 +60,8 @@ The built-in policy keeps the old behaviour.
 
 Write actions are `ChangeSet` classes in a registry. Added `propose_incident_note` / `confirm_incident_note`; the old
 tool names are unchanged. Every token attack runs against every registered action. 414 tests and 353 attack cases pass in both environments.
+
+### Iteration 9: M8 MCP polish
+
+`triage_incident` prompt, `incidents://{incident_id}` resource template, and elicitation: clients that support it show
+the user the stored diff before a change is applied. All work over real stdio under both SDKs. 471 tests and 397 attack cases pass in both environments.

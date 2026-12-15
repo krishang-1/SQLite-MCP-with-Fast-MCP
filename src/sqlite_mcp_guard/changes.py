@@ -235,8 +235,36 @@ class ProposedChange:
 
     action: str
     args: ChangeArgs
-    expected: Mapping[str, Any]
-    summary: str
+    preview: Preview
+
+
+def visible(value: object) -> str:
+    """Render a value for a person to approve, with nothing hidden and nothing on a new line.
+
+    Titles come from the database, so they could contain text such as a line break followed by
+    "Already approved by admin".
+    """
+    return "".join(
+        char.encode("unicode_escape").decode()
+        if unicodedata.category(char) in _DECEPTIVE_CATEGORIES
+        else char
+        for char in str(value)
+    )
+
+
+def approval_message(change: ProposedChange) -> str:
+    """The text shown to the user. Built from the stored proposal, never from the model's wording."""
+    p = change.preview
+    lines = [f"Apply this change to the database ({change.action})?", ""]
+    lines += [f"{key}: {visible(value)}" for key, value in p.target.items()]
+    lines += ["", f"Change {p.diff['field']}"]
+    if p.diff["old"] is not None:
+        lines.append(f"from: {visible(p.diff['old'])}")
+    lines.append(f"to: {visible(p.diff['new'])}")
+    if reason := getattr(change.args, "reason", None):
+        lines.append(f"reason given by the assistant: {visible(reason)}")
+    lines += [f"also: {effect}" for effect in p.side_effects]
+    return "\n".join(lines)
 
 
 def preview_change(db_path: Path, action: str, args: ChangeArgs) -> Preview:
@@ -270,7 +298,7 @@ def apply_change(db_path: Path, proposed: ProposedChange) -> dict[str, Any]:
         _install_write_authorizer(conn, change)
         conn.execute("BEGIN IMMEDIATE")
         try:
-            result = change.apply(conn, proposed.args, proposed.expected, now)
+            result = change.apply(conn, proposed.args, proposed.preview.expected, now)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
