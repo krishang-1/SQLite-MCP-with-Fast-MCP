@@ -2,23 +2,39 @@
 
 ## Morning summary
 
-- Branch: `overnight-2026-12-15`, pushed to GitHub after every item
+Everything in the brief is done, including the stretch items except the cost guard, which I declined (reason in
+`BACKLOG.md`). The final security review is finished.
+
+- Branch: `overnight-2026-12-15`, 14 commits, pushed. `main` is untouched since setup.
 - Tests: 650 passed (mcp 2.3.0), 650 passed (mcp 1.30.0); attack cases: 567, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, Stretch, Final
-- Needs Krishang:
-  - Choose a license. The repo is public and has none, so nobody may legally reuse it.
-  - Turn on private vulnerability reporting (GitHub: Settings > Security). `SECURITY.md` points to it.
-  - Try the MCP Inspector command in the README. I could not run it, because the brief allows downloads from PyPI only.
-- How to review (cmd.exe):
+- At the start of the night: 123 tests, 99 attack cases
+- CI: all 10 jobs passed on the last code commit (Windows and Linux, Python 3.11 and 3.13, both `mcp` generations)
+- Fuzzing: a deep run of the property-based tests on the final code found nothing
+
+**Most important:** the version from yesterday had real holes that its own tests did not show. Examples: row counts of
+hidden tables could be read, some queries hung the server or wrote 1 GB of temporary files, the 8 KB cap let 19 KB
+through, and some calls never reached the audit log. `CHANGELOG.md` lists them all under "Fixed".
+
+### Needs Krishang
+
+1. Review the branch and merge it into `main`. The repo is public and visitors still see the old version there.
+2. Choose a license. Without one, nobody may legally reuse the code.
+3. Turn on private vulnerability reporting (GitHub: Settings > Security). `SECURITY.md` points to it.
+4. Try the MCP Inspector command in the README, and the server in Claude Desktop. I tested with the SDK's own client only,
+   because the brief allows downloads from PyPI only.
+
+### How to review (cmd.exe)
 
 ```bat
 cd /d "C:\Projects\SQLite MCP"
 git log --oneline main..overnight-2026-12-15
 git diff main...overnight-2026-12-15
 .venv\Scripts\python -m pytest -q
+.venv\Scripts\python -m sqlite_mcp_guard.redteam
 ```
 
-Issues hit and architecture changes are in `ENGINEERING_LOG.md`.
+Start with `CHANGELOG.md`, then `docs/demo-transcript.md`. Problems, decisions and architecture changes are in
+`ENGINEERING_LOG.md`.
 
 ## Iteration log
 
