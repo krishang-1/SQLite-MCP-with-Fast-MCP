@@ -1,0 +1,124 @@
+"""End-to-end: a real MCP client talks to the server as a subprocess over stdio.
+
+This proves the wiring (tool registration, schemas, resources, error
+propagation) and that nothing pollutes stdout: a stray print would break the
+JSON-RPC stream and this test would fail.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import anyio
+import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+def _attr(obj, *names):
+    """Field names differ between mcp 1.x (camelCase) and 2.x (snake_case)."""
+    for name in names:
+        if hasattr(obj, name):
+            return getattr(obj, name)
+    raise AttributeError(names)
+
+
+def _payload(result) -> dict:
+    structured = _attr(result, "structuredContent", "structured_content") if (
+        hasattr(result, "structuredContent") or hasattr(result, "structured_content")) else None
+    if isinstance(structured, dict) and structured:
+        return structured.get("result", structured) if set(structured) == {"result"} else structured
+    return json.loads(result.content[0].text)
+
+
+async def _session_run(db_path, audit_path):
+    env = {**os.environ, "SQLITE_MCP_DB_PATH": str(db_path), "SQLITE_MCP_AUDIT_PATH": str(audit_path)}
+    params = StdioServerParameters(command=sys.executable, args=["-m", "sqlite_mcp_guard"], env=env)
+    out: dict = {}
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+
+            tools = {t.name: t for t in (await session.list_tools()).tools}
+            out["tools"] = tools
+            resources = await session.list_resources()
+            out["resources"] = {str(r.uri) for r in resources.resources}
+            schema = await session.read_resource("db://schema")
+            out["schema_text"] = schema.contents[0].text
+
+            ok = await session.call_tool("query_readonly", {"sql": "SELECT name FROM services ORDER BY name", "limit": 3})
+            out["ok"] = ok
+            out["blocked"] = await session.call_tool(
+                "query_readonly", {"sql": "SELECT * FROM incidents; DROP TABLE incidents;"})
+            out["too_many"] = await session.call_tool("query_readonly", {"sql": "SELECT 1", "limit": 5000})
+
+            proposal = await session.call_tool(
+                "propose_incident_status_update",
+                {"incident_id": 8, "new_status": "investigating", "reason": "data team picked it up"},
+            )
+            token = _payload(proposal)["approval_token"]
+            out["commit"] = await session.call_tool("confirm_incident_status_update", {"approval_token": token})
+            out["replay"] = await session.call_tool("confirm_incident_status_update", {"approval_token": token})
+    return out
+
+
+@pytest.fixture(scope="module")
+def session_results(tmp_path_factory):
+    from sqlite_mcp_guard.seed import seed_database
+
+    base = tmp_path_factory.mktemp("e2e dir")
+    db_path, audit_path = base / "incidents.db", base / "audit.jsonl"
+    seed_database(db_path)
+    out = anyio.run(_session_run, db_path, audit_path)
+    out["audit"] = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
+    return out
+
+
+def test_tools_and_resources_are_registered(session_results):
+    assert set(session_results["tools"]) == {
+        "list_tables", "describe_table", "query_readonly",
+        "propose_incident_status_update", "confirm_incident_status_update",
+    }
+    assert session_results["resources"] == {"db://schema", "db://guardrails-policy"}
+    assert "CREATE TABLE incidents" in session_results["schema_text"]
+
+
+def test_tool_schemas_advertise_constraints_and_annotations(session_results):
+    tools = session_results["tools"]
+    limit = _attr(tools["query_readonly"], "inputSchema", "input_schema")["properties"]["limit"]
+    assert limit["minimum"] == 1 and limit["maximum"] == 50
+    status = _attr(tools["propose_incident_status_update"], "inputSchema", "input_schema")["properties"]["new_status"]
+    assert status["enum"] == ["open", "investigating", "mitigated", "resolved"]
+
+    def hint(tool, camel, snake):
+        ann = tool.annotations
+        return getattr(ann, camel, None) if hasattr(ann, camel) else getattr(ann, snake)
+
+    assert hint(tools["query_readonly"], "readOnlyHint", "read_only_hint") is True
+    assert hint(tools["confirm_incident_status_update"], "destructiveHint", "destructive_hint") is True
+
+
+def test_reads_work_and_attacks_fail_over_the_wire(session_results):
+    ok = session_results["ok"]
+    assert not _attr(ok, "isError", "is_error")
+    assert _payload(ok)["rows"] == [["auth-service"], ["checkout-web"], ["feature-flags"]]
+
+    for key in ("blocked", "too_many"):
+        res = session_results[key]
+        assert _attr(res, "isError", "is_error") is True
+        assert "Traceback" not in res.content[0].text
+
+
+def test_two_step_write_and_replay_over_the_wire(session_results):
+    assert _payload(session_results["commit"])["status"] == "committed"
+    assert _attr(session_results["replay"], "isError", "is_error") is True
+
+
+def test_server_wrote_audit_log_for_every_call(session_results):
+    statuses = [(e["tool"], e["status"]) for e in session_results["audit"]]
+    assert ("query_readonly", "blocked") in statuses
+    assert ("confirm_incident_status_update", "allowed") in statuses
+    assert ("confirm_incident_status_update", "blocked") in statuses
+    assert ("resource:db://schema", "allowed") in statuses

@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sqlite-mcp-guard"
+version = "0.1.0"
+description = "Guardrailed SQLite MCP server: AST-validated read-only SQL, engine-level authorizer, two-step human-approved writes, and JSONL audit logging."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Krishang" }]
+keywords = ["mcp", "model-context-protocol", "sqlite", "llm-security", "guardrails", "fastmcp"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: Database",
+]
+dependencies = [
+    # Works with both SDK generations: 1.x ships FastMCP, 2.x renamed it MCPServer.
+    "mcp>=1.26,<3",
+    "pydantic>=2.7",
+    "sqlglot>=25",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+sqlite-mcp-guard = "sqlite_mcp_guard.server:main"
+sqlite-mcp-seed = "sqlite_mcp_guard.seed:main"
+
+[project.urls]
+Repository = "https://github.com/krishang-1/SQLite-MCP-with-Fast-MCP"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sqlite_mcp_guard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "attack(category): adversarial input that the server must block",
+]

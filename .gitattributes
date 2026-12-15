@@ -1,0 +1,4 @@
+# Keep LF in the repo regardless of core.autocrlf on Windows.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
