@@ -78,7 +78,8 @@ class ApprovalStore:
             self._purge_expired(now)
             if len(self._pending) >= self.max_pending:
                 raise GuardrailViolation(
-                    f"too many pending approvals ({self.max_pending}); confirm or let some expire first"
+                    f"too many pending approvals ({self.max_pending}); confirm or let some expire first",
+                    layer="approval",
                 )
             token = secrets.token_urlsafe(24)
             pending = PendingUpdate(incident_id, old_status, new_status, reason, now, now + self.ttl_s)

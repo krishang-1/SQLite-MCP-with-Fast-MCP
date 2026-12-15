@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 211 passed (mcp 2.3.0), 211 passed (mcp 1.30.0); attack cases: 174, leaked: 0
-- Done: M0, M1, M2, M3
+- Tests: 218 passed (mcp 2.3.0), 218 passed (mcp 1.30.0); attack cases: 177, leaked: 0
+- Done: M0, M1, M2, M3, M4
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -39,3 +39,8 @@ Fixed three ways a call could escape the audit log. 161 passed in both environme
 Hypothesis tests (mutated attacks, non-interference on twin databases, output caps) and new handwritten attacks.
 Found and fixed a leak through both read layers, an uninterruptible hang and an 8 KB cap bypass, all present in
 the baseline. Each fix was undone once to confirm that a test fails without it.
+
+### Iteration 5: M4 benchmark report
+
+`python -m sqlite_mcp_guard.bench` writes `benchmark/results.json`, `results.md` and the README table, with the
+layer that stopped each attack. A test fails if the published numbers differ from a fresh run.

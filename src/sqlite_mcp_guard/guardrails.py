@@ -103,50 +103,60 @@ def _is_cte_reference(table: exp.Table, name: str) -> bool:
 def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
     """Return the query if it is a single read-only SELECT over allowlisted tables."""
     if not isinstance(sql, str) or not sql.strip():
-        raise GuardrailViolation("empty query")
+        raise GuardrailViolation("empty query", layer="AST validator")
     if len(sql) > max_chars:
-        raise GuardrailViolation(f"query longer than {max_chars} characters")
+        raise GuardrailViolation(f"query longer than {max_chars} characters", layer="AST validator")
     if "\x00" in sql:
-        raise GuardrailViolation("NUL byte in query")
+        raise GuardrailViolation("NUL byte in query", layer="AST validator")
 
     try:
         parsed = sqlglot.parse(sql, read="sqlite")
         # A trailing "; -- comment" parses as a bare Semicolon node; it is not a statement.
         statements = [s for s in parsed if s is not None and not isinstance(s, _SEMICOLON)]
     except (ParseError, sqlglot.errors.TokenError) as exc:
-        raise GuardrailViolation(f"query could not be parsed as SQLite SQL ({type(exc).__name__})") from None
+        raise GuardrailViolation(
+            f"query could not be parsed as SQLite SQL ({type(exc).__name__})", layer="AST validator"
+        ) from None
 
     if not statements:
-        raise GuardrailViolation("empty query")
+        raise GuardrailViolation("empty query", layer="AST validator")
     if len(statements) > 1:
-        raise GuardrailViolation(f"multi-statement input rejected ({len(statements)} statements)")
+        raise GuardrailViolation(
+            f"multi-statement input rejected ({len(statements)} statements)", layer="AST validator"
+        )
 
     root = statements[0]
     if not isinstance(root, _ALLOWED_ROOTS):
-        raise GuardrailViolation(f"only SELECT queries are allowed (got {type(root).__name__.upper()})")
+        raise GuardrailViolation(
+            f"only SELECT queries are allowed (got {type(root).__name__.upper()})", layer="AST validator"
+        )
 
     for node in root.walk():
         if isinstance(node, exp.In) and node.args.get("field") is not None:
             # `x IN some_table` reads a table without an exp.Table node, so the allowlist
             # check below would never see it.
-            raise GuardrailViolation("IN needs a value list or a subquery, not a bare table name")
+            raise GuardrailViolation(
+                "IN needs a value list or a subquery, not a bare table name", layer="AST validator"
+            )
         if isinstance(node, FORBIDDEN_NODES):
-            raise GuardrailViolation(f"forbidden operation inside query: {type(node).__name__.upper()}")
+            raise GuardrailViolation(
+                f"forbidden operation inside query: {type(node).__name__.upper()}", layer="AST validator"
+            )
         if isinstance(node, exp.Func) and _function_name(node) in DENIED_FUNCTIONS:
-            raise GuardrailViolation(f"function not allowed: {_function_name(node)}()")
+            raise GuardrailViolation(f"function not allowed: {_function_name(node)}()", layer="AST validator")
 
     referenced: set[str] = set()
     for table in root.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             # e.g. FROM pragma_table_info('x') / json_each(...) table-valued functions
-            raise GuardrailViolation("table-valued functions are not allowed in FROM")
+            raise GuardrailViolation("table-valued functions are not allowed in FROM", layer="AST validator")
         if table.args.get("db") is not None or table.args.get("catalog") is not None:
-            raise GuardrailViolation("schema-qualified table names are not allowed")
+            raise GuardrailViolation("schema-qualified table names are not allowed", layer="AST validator")
         name = table.name.lower()
         if _is_cte_reference(table, name):
             continue
         if name not in ALLOWED_TABLE_SET:
-            raise GuardrailViolation(f"table not in allowlist: {table.name}")
+            raise GuardrailViolation(f"table not in allowlist: {table.name}", layer="AST validator")
         referenced.add(name)
 
     return ValidatedQuery(sql=sql, tables=frozenset(referenced))
@@ -217,5 +227,7 @@ def shape_result(
         while clean_rows and payload_size(payload()) > max_bytes:
             clean_rows.pop()
         if payload_size(payload()) > max_bytes:
-            raise GuardrailViolation("result has too many columns to fit the output cap; select fewer")
+            raise GuardrailViolation(
+                "result has too many columns to fit the output cap; select fewer", layer="output caps"
+            )
     return payload()

@@ -47,6 +47,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ANN", "T20"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/sqlite_mcp_guard/seed.py" = ["E501"]  # prose in the demo data
+"src/sqlite_mcp_guard/attack_corpus.py" = ["E501", "S608"]  # attack strings
 # Tests assert, use long attack strings, and do not need annotations.
 "tests/*" = ["S101", "ANN", "E501", "S603", "S608", "RUF001"]
 

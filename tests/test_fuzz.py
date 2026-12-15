@@ -18,13 +18,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from sqlite_mcp_guard import ALLOWED_TABLES
+from sqlite_mcp_guard.attack_corpus import SQL_ATTACKS
 from sqlite_mcp_guard.db import read_query
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import payload_size, shape_result, validate_select
 from sqlite_mcp_guard.seed import seed_database
 
 from .conftest import db_digest
-from .test_security import MALICIOUS_SQL
 
 _COMMON = {
     "deadline": None,
@@ -46,7 +46,7 @@ _IDENTIFIERS = re.compile(
     r"sqlite_\w+|pragma_\w+|incidents|services|users|dbstat|load_extension|randomblob|zeroblob"
 )
 
-ATTACK_SQL = [p.values[0] for p in MALICIOUS_SQL if len(p.values[0]) < 1000]
+ATTACK_SQL = [a.args["sql"] for a in SQL_ATTACKS if len(a.args["sql"]) < 1000]
 
 
 @st.composite

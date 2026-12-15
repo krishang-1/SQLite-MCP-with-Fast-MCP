@@ -32,7 +32,18 @@ _SQLITE_FUNCTION = getattr(sqlite3, "SQLITE_FUNCTION", 31)
 # Mirrors guardrails.DENIED_FUNCTIONS; duplicated on purpose so the engine
 # layer does not depend on the parser layer being correct.
 _ENGINE_DENIED_FUNCTIONS = frozenset(
-    {"load_extension", "randomblob", "zeroblob", "readfile", "writefile", "edit", "fts3_tokenizer"}
+    {
+        "load_extension",
+        "randomblob",
+        "zeroblob",
+        "readfile",
+        "writefile",
+        "edit",
+        "fts3_tokenizer",
+        "sqlite_compileoption_get",
+        "sqlite_compileoption_used",
+        "sqlite_offset",
+    }
 )
 
 
@@ -141,20 +152,25 @@ def read_query(
             columns = [d[0] for d in (cur.description or [])]
             rows = cur.fetchmany(max_rows + 1)  # SQLite steps lazily; never materialises the rest
         except sqlite3.Warning as exc:  # "You can only execute one statement at a time."
-            raise GuardrailViolation(f"rejected by sqlite3: {exc}") from None
+            raise GuardrailViolation(f"rejected by sqlite3: {exc}", layer="engine") from None
         except sqlite3.DatabaseError as exc:
             msg = str(exc).lower()
             if "not authorized" in msg or "prohibited" in msg:
                 raise GuardrailViolation(
-                    "blocked by engine authorizer (non-allowlisted table, function or operation)"
+                    "blocked by engine authorizer (non-allowlisted table, function or operation)",
+                    layer="engine authorizer",
                 ) from None
             if "interrupted" in msg:
-                raise GuardrailViolation(f"query exceeded the {timeout_s:g}s execution budget") from None
+                raise GuardrailViolation(
+                    f"query exceeded the {timeout_s:g}s execution budget", layer="time budget"
+                ) from None
             if "too big" in msg or "user-defined function raised" in msg:
-                raise GuardrailViolation("query produced a value larger than the size limit") from None
+                raise GuardrailViolation(
+                    "query produced a value larger than the size limit", layer="size limit"
+                ) from None
             if "readonly" in msg or "read-only" in msg:
-                raise GuardrailViolation("write attempted on read-only connection") from None
-            raise GuardrailViolation(f"SQLite rejected the query: {exc}") from None
+                raise GuardrailViolation("write attempted on read-only connection", layer="engine") from None
+            raise GuardrailViolation(f"SQLite rejected the query: {exc}", layer="engine") from None
     return columns, rows[:max_rows], len(rows) > max_rows
 
 

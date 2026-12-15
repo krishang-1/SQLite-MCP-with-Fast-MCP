@@ -19,6 +19,8 @@ of each section.
 | 8 | M3 | CTE names count only where they are in scope; `x IN table` is refused. | A CTE declared anywhere in the query used to excuse a hidden table everywhere in it. |
 | 9 | M3 | Value size limit lowered from 1 MB to 64 KB, LIKE patterns capped at 256 bytes, `printf`/`format` raise on overflow. | One opcode cannot be interrupted, so the 2 s budget only works if each opcode is cheap. |
 | 10 | M3 | Column names are capped like cells; results that still do not fit are refused. | Column names come from the query and were not counted as untrusted output. |
+| 11 | M4 | Every refusal carries a structured `layer`, also written to the audit log. | The brief suggested deriving it from the reason text. That would break silently whenever a message is reworded. |
+| 12 | M4 | Attack corpus moved from the tests into the package (`attack_corpus.py`). | Tests and benchmark run the same attacks, so their numbers cannot drift apart. |
 
 ## Issues faced
 
@@ -108,3 +110,13 @@ model of how a leak might happen, so it also covers ones nobody has thought of.
 ### M3: fuzzing is deterministic by default
 
 CI must not fail at random. `HYPOTHESIS_PROFILE=deep` runs 5,000 random examples per property.
+
+### M4: the benchmark must be able to fail
+
+A test disables the validator and checks that the benchmark then reports a leak.
+
+### M4: report what each layer misses alone
+
+The report lists the attack ids each read layer does not refuse with the other switched off. None of the ones the
+engine lets run write anything or read hidden data: empty statements, `EXPLAIN`, a bare `VALUES`, and the qualified
+name of an allowed table.

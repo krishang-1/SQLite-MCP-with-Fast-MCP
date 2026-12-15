@@ -141,10 +141,11 @@ class GuardedTools:
         )
         incident = db.get_incident(self.db_path, args.incident_id)
         if incident is None:
-            raise GuardrailViolation(f"incident {args.incident_id} does not exist")
+            raise GuardrailViolation(f"incident {args.incident_id} does not exist", layer="state check")
         if incident["status"] == args.new_status:
             raise GuardrailViolation(
-                f"incident {args.incident_id} is already '{args.new_status}'; nothing to change"
+                f"incident {args.incident_id} is already '{args.new_status}'; nothing to change",
+                layer="state check",
             )
 
         token, pending = self.approvals.issue(

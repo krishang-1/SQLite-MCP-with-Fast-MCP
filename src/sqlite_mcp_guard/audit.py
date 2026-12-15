@@ -4,7 +4,7 @@ Every tool call and resource read, allowed, blocked or failed, produces
 exactly one line in ``audit.jsonl``:
 
     {"ts": "...", "request_id": "...", "tool": "query_readonly",
-     "status": "blocked", "reason": "...", "row_count": null,
+     "status": "blocked", "reason": "...", "layer": "...", "row_count": null,
      "latency_ms": 0.42, "args": {...}, "seq": 7, "prev_hash": "...", "hash": "..."}
 
 Entries form a hash chain; see ``audit_chain.py`` and ``sqlite-mcp-audit verify``.
@@ -30,7 +30,7 @@ from typing import Any, Concatenate, Literal, ParamSpec, Protocol, TypeVar
 from pydantic import ValidationError
 
 from sqlite_mcp_guard import audit_chain
-from sqlite_mcp_guard.errors import GuardrailViolation, ToolExecutionError
+from sqlite_mcp_guard.errors import GuardrailViolation, Layer, ToolExecutionError
 from sqlite_mcp_guard.filelock import exclusive_lock
 
 log = logging.getLogger("sqlite_mcp_guard")  # configured to stderr in server.main()
@@ -59,6 +59,7 @@ class AuditLogger:
         self.max_bytes = max_bytes
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self.last_entry: dict[str, Any] | None = None
         # (size, mtime) of the log right after our last write, and the entry we wrote. While the
         # file still matches, the tail need not be read back: on Windows, reopening a file that
         # was just written costs 10-20 ms because the virus scanner inspects it again.
@@ -75,6 +76,7 @@ class AuditLogger:
         tool: str,
         status: Status,
         reason: str | None,
+        layer: Layer | None = None,
         row_count: int | None,
         latency_ms: float,
         args: dict[str, Any] | None = None,
@@ -86,6 +88,7 @@ class AuditLogger:
             "tool": tool,
             "status": status,
             "reason": _clip(reason, MAX_REASON_CHARS) if reason is not None else None,
+            "layer": layer,
             "row_count": row_count,
             "latency_ms": round(latency_ms, 3),
             "args": args or {},
@@ -101,6 +104,7 @@ class AuditLogger:
                 fh.write(prefix + audit_chain.serialize(entry).encode("ascii") + b"\n")
             audit_chain.write_head(self.path, written)
             self._last_write = (self._stat(), written)
+            self.last_entry = entry
         return entry
 
     def read_all(self) -> list[dict[str, Any]]:
@@ -239,12 +243,14 @@ def audited(
                 status: Status,
                 reason: str | None,
                 rows: int | None = None,
+                layer: Layer | None = None,
                 extra: dict[str, Any] | None = None,
             ) -> None:
                 audit.record(
                     tool=tool,
                     status=status,
                     reason=reason,
+                    layer=layer,
                     row_count=rows,
                     latency_ms=(time.perf_counter() - start) * 1000,
                     args=safe_args,
@@ -255,10 +261,10 @@ def audited(
                 result = fn(self, *args, **kwargs)
             except ValidationError as exc:
                 reason = summarize_validation_error(exc)
-                done("blocked", reason)
-                raise GuardrailViolation(reason) from None
+                done("blocked", reason, layer="arguments")
+                raise GuardrailViolation(reason, layer="arguments") from None
             except GuardrailViolation as exc:
-                done("blocked", str(exc))
+                done("blocked", str(exc), layer=exc.layer)
                 raise
             except Exception as exc:
                 log.exception("tool %s failed", tool)
@@ -268,7 +274,7 @@ def audited(
             rows = result.get("row_count")
             # Tools may attach audit-only fields under "_audit"; they never reach the model.
             extra = result.pop("_audit", None)
-            done("allowed", None, rows, extra)
+            done("allowed", None, rows, extra=extra)
             return result
 
         return wrapper
