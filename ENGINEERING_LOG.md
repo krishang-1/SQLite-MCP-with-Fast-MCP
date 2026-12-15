@@ -33,6 +33,7 @@ of each section.
 | 22 | M8 | The incident resource uses the same validator, read path and caps as model-written SQL. | No second, weaker way to read the database. |
 | 23 | M9 | `GuardrailViolation` and `ToolExecutionError` now derive from an exception class both SDKs pass on to the client. | See the first issue below. |
 | 24 | M9 | `GuardedServer` overrides `call_tool` to audit calls the SDK refuses. | See the second issue below. These calls are rate limited as well. |
+| 25 | Stretch | The whole attack corpus also runs over stdio (`redteam.py`). | The benchmark calls the Python layer. The SDK and the wire format sit in front of it and change things. |
 
 ## Issues faced
 
@@ -142,6 +143,18 @@ of each section.
 - **Fix:** it is set at startup under both SDKs. A test compares the version in the package, `pyproject.toml`, the changelog
   and the running server.
 
+### Stretch: the 8 KB cap let 19 KB through (present in the baseline)
+
+- **Symptom:** a query for 40 small columns returned 19,202 bytes.
+- **Cause:** the cap measured compact JSON, but both SDKs send indented JSON.
+- **Fix:** the cap measures the indented form. New attack: `cap_many_small_cells`.
+
+### Stretch: strict argument types did not hold over the wire (present in the baseline)
+
+- **Symptom:** `limit: true` ran as 1, and `incident_id: true` meant incident 1.
+- **Cause:** the SDK converts arguments before our strict models see them. Tests that call the Python layer skip that step.
+- **Fix:** integer parameters are strict in the tool signature too. These refusals are audited as `rejected_call`.
+
 ## Decisions
 
 ### M1: `print` is a lint error
@@ -242,3 +255,8 @@ A prompt speaks with the user's voice. Quoting a title or note in it would turn 
 ### M9: the threat table moved from the README to `SECURITY.md`
 
 The README stays short enough to read. Nothing was dropped from the table.
+
+### Stretch: no query plan cost guard
+
+It would need row counts for every scanned table, and would refuse `a, b LIMIT 10`, which is cheap because SQLite stops early.
+The 2 s budget already stops the expensive cases.

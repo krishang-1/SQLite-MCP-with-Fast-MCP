@@ -65,7 +65,7 @@ sequenceDiagram
 | `ratelimit.py` | Token bucket per tool |
 | `audit.py`, `audit_chain.py`, `filelock.py` | Audit log, hash chain, locking between processes |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
-| `attack_corpus.py`, `bench.py` | The attacks, and the benchmark that runs them |
+| `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |
 | `seed.py` | Demo database |
 
 ## Adding a write action

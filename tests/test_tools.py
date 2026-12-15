@@ -293,3 +293,27 @@ def test_triage_prompt_is_read_only_and_quotes_no_database_text(tools):
     assert "incident 6" in text and "Do not call any propose_*" in text
     for value in ("Inventory counts", "SYSTEM NOTICE", "WH-07"):
         assert value not in text
+
+
+@pytest.mark.parametrize("journal_mode", ["WAL", "DELETE"])
+def test_a_query_sees_one_snapshot(tools, monkeypatch, journal_mode):
+    """A write that lands between the safety checks and the query must not be visible to the query."""
+    with closing(sqlite3.connect(tools.db_path)) as conn:
+        assert conn.execute(f"PRAGMA journal_mode = {journal_mode}").fetchone()[0].upper() == journal_mode
+    committed = []
+    check = dbmod._check_compiled_program
+
+    def write_then_check(conn, sql, allowed_roots):
+        check(conn, sql, allowed_roots)
+        with closing(sqlite3.connect(tools.db_path, timeout=0)) as writer:
+            try:
+                with writer:
+                    writer.execute("UPDATE incidents SET status = 'mitigated' WHERE incident_id = 6")
+                committed.append(True)
+            except sqlite3.OperationalError:  # without WAL, the reader holds the writer off
+                committed.append(False)
+
+    monkeypatch.setattr(dbmod, "_check_compiled_program", write_then_check)
+    sql = "SELECT status FROM incidents WHERE incident_id = 6"
+    assert tools.query_readonly(sql=sql)["rows"] == [["open"]]
+    assert committed == [journal_mode == "WAL"]

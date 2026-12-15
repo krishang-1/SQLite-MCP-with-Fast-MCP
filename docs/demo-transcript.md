@@ -165,7 +165,7 @@ Result:
   "old_status": "open",
   "new_status": "investigating",
   "audit_note_id": 19,
-  "committed_at": "2026-12-15T18:59:40Z",
+  "committed_at": "2026-12-15T19:16:10Z",
   "row_count": 1
 }
 ```
@@ -191,15 +191,15 @@ Error executing tool confirm_incident_status_update: unknown or already-used app
 ```text
 > sqlite-mcp-audit verify
 OK: 7 entries in 1 file(s)
-head: seq 7 0b54da2f7182...
+head: seq 7 3003936c5253...
 
 > sqlite-mcp-audit report
-Entries: 7
+Entries: 7 in 1 session(s)
 
 tool                                 allowed blocked  error   p50 ms   p95 ms
-confirm_incident_status_update             1       1      0     0.47    18.63
-propose_incident_status_update             1       0      0     1.83     1.83
-query_readonly                             1       3      0     2.24  2004.24
+confirm_incident_status_update             1       1      0     0.38    17.14
+propose_incident_status_update             1       0      0     1.21     1.21
+query_readonly                             1       3      0     2.40  2002.18
 
 Top block reasons:
       1  multi-statement input rejected (2 statements)
@@ -208,5 +208,5 @@ Top block reasons:
       1  unknown or already-used approval token
 
 Committed writes:
-  2026-12-15T18:59:40.650Z  seq 6  incidents[6].status open->investigating
+  2026-12-15T19:16:10.127Z  seq 6  incidents[6].status open->investigating
 ```

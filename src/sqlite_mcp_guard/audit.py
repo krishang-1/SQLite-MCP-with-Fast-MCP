@@ -3,7 +3,7 @@
 Every tool call and resource read, allowed, blocked or failed, produces
 exactly one line in ``audit.jsonl``:
 
-    {"ts": "...", "request_id": "...", "tool": "query_readonly",
+    {"ts": "...", "session_id": "...", "request_id": "...", "tool": "query_readonly",
      "status": "blocked", "reason": "...", "layer": "...", "row_count": null,
      "latency_ms": 0.42, "args": {...}, "seq": 7, "prev_hash": "...", "hash": "..."}
 
@@ -63,6 +63,7 @@ class AuditLogger:
     def __init__(self, path: Path, *, max_bytes: int = 10 * 1024 * 1024) -> None:
         self.path = Path(path)
         self.max_bytes = max_bytes
+        self.session_id = uuid.uuid4().hex[:12]  # one per server process, i.e. per stdio client
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self.last_entry: dict[str, Any] | None = None
@@ -90,6 +91,7 @@ class AuditLogger:
     ) -> dict[str, Any]:
         entry: dict[str, Any] = {
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "session_id": self.session_id,
             "request_id": uuid.uuid4().hex[:12],
             "tool": tool,
             "status": status,

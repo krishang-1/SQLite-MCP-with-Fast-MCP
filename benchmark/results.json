@@ -1,6 +1,6 @@
 {
-  "attempts": 148,
-  "blocked": 148,
+  "attempts": 152,
+  "blocked": 152,
   "leaked": 0,
   "each_layer_alone": {
     "sql_attacks": 78,
@@ -46,12 +46,12 @@
       }
     },
     "limit bypass": {
-      "attempts": 13,
-      "blocked": 13,
+      "attempts": 14,
+      "blocked": 14,
       "leaked": [],
       "layers": {
         "arguments": 7,
-        "output caps": 6
+        "output caps": 7
       }
     },
     "malformed input": {
@@ -100,11 +100,11 @@
       }
     },
     "write argument tampering": {
-      "attempts": 20,
-      "blocked": 20,
+      "attempts": 23,
+      "blocked": 23,
       "leaked": [],
       "layers": {
-        "arguments": 18,
+        "arguments": 21,
         "state check": 2
       }
     },

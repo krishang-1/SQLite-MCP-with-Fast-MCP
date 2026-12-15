@@ -24,6 +24,7 @@ Open a private report under **Security > Report a vulnerability** on GitHub. If 
 | Dangerous functions | `load_extension`, `randomblob(1e9)` | Function denylist in both layers, extensions off | ids `func_*` |
 | Resource exhaustion | recursive CTE, `replace()` on huge strings | Time budget, 64 KB value limit, 256-byte `LIKE` patterns | ids `dos_*` |
 | Flooding the context window | `limit=5000`, huge cells, long column names | 50 rows, 8 KB, clipped cells and names | ids `limit_*`, `cap_*` |
+| Differences between the code and the wire | the SDK turning `true` into `1` | The whole corpus is replayed over stdio | `test_redteam.py` |
 | Runaway agent loop | hundreds of calls a minute | Per-tool rate limits | `test_ratelimit.py` |
 | Unapproved write | model confirms its own proposal | Elicitation where the client supports it, otherwise the client's approval prompt (see below) | `test_elicitation.py` |
 | Token replay, expiry, forgery, wrong action | reuse a token | Single use, 120 s lifetime, 192-bit random, bound to one action | `test_security.py`, run for every write action |

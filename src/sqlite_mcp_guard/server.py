@@ -47,8 +47,11 @@ COMMIT = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHin
 # Constraints are advertised in the JSON schema via json_schema_extra but
 # enforced inside GuardedTools, so out-of-range calls are audited as blocked
 # instead of being rejected silently by the framework. The read tools' constraints
-# depend on the policy, so build_server() creates those.
-IncidentIdParam = Annotated[int, Field(description="incidents.incident_id", json_schema_extra={"minimum": 1})]
+# depend on the policy, so build_server() creates those. Integers are strict here as well,
+# because the SDK would otherwise turn true into 1 before GuardedTools sees it.
+IncidentIdParam = Annotated[
+    int, Field(strict=True, description="incidents.incident_id", json_schema_extra={"minimum": 1})
+]
 StatusParam = Annotated[
     str, Field(description="Target status.", json_schema_extra={"enum": list(INCIDENT_STATUSES)})
 ]
@@ -111,6 +114,7 @@ def build_server(tools: GuardedTools) -> Server:
     limit_param = Annotated[
         int,
         Field(
+            strict=True,
             description=f"Max rows to return (1-{limits.max_rows}). A LIMIT in the SQL cannot exceed this.",
             json_schema_extra={"minimum": 1, "maximum": limits.max_rows},
         ),

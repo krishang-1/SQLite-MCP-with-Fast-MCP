@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 482 passed (mcp 2.3.0), 482 passed (mcp 1.30.0); attack cases: 407, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10
+- Tests: 632 passed (mcp 2.3.0), 632 passed (mcp 1.30.0); attack cases: 550, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, Stretch
 - Needs Krishang:
   - Choose a license. The repo is public and has none, so nobody may legally reuse it.
   - Turn on private vulnerability reporting (GitHub: Settings > Security). `SECURITY.md` points to it.
@@ -78,3 +78,9 @@ New `ARCHITECTURE.md`, `SECURITY.md`, `CHANGELOG.md` and a shorter README. `scri
 
 Version 0.2.0, `uv.lock`, and an sdist and wheel that build. All three entry points were smoke-tested from a fresh venv, and
 CI now builds and installs the wheel. 482 tests and 407 attack cases pass in both environments.
+
+### Iteration 12: stretch items
+
+`python -m sqlite_mcp_guard.redteam` replays the corpus, or a JSONL file, against a real server process. It found two bugs
+that no in-process test could see. Audit entries have a `session_id`, and a test proves that a query reads one snapshot.
+The cost guard was declined. 632 tests and 550 attack cases pass in both environments.

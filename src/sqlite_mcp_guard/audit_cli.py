@@ -33,6 +33,7 @@ def build_report(log_path: Path) -> dict[str, Any]:
     reasons: Counter[str] = Counter()
     latencies: dict[str, list[float]] = {}
     mutations: list[dict[str, Any]] = []
+    sessions: set[str] = set()
     unreadable = 0
     total = 0
     for _, _, line in audit_chain.iter_lines(log_path):
@@ -44,6 +45,7 @@ def build_report(log_path: Path) -> dict[str, Any]:
             unreadable += 1
             continue
         total += 1
+        sessions.add(str(entry.get("session_id")))
         by_tool.setdefault(tool, Counter())[status] += 1
         latencies.setdefault(tool, []).append(latency)
         if status == "blocked":
@@ -53,6 +55,7 @@ def build_report(log_path: Path) -> dict[str, Any]:
     every_latency = [v for values in latencies.values() for v in values]
     return {
         "entries": total,
+        "sessions": len(sessions),
         "unreadable_lines": unreadable,
         "latency_ms": {"p50": percentile(every_latency, 0.5), "p95": percentile(every_latency, 0.95)},
         "tools": {
@@ -83,7 +86,7 @@ def _safe(value: object, width: int = 100) -> str:
 
 
 def format_report(report: dict[str, Any]) -> str:
-    lines = [f"Entries: {report['entries']}"]
+    lines = [f"Entries: {report['entries']} in {report['sessions']} session(s)"]
     if report["unreadable_lines"]:
         lines.append(f"Unreadable lines: {report['unreadable_lines']} (run `sqlite-mcp-audit verify`)")
     lines += ["", f"{'tool':<36}{'allowed':>8}{'blocked':>8}{'error':>7}{'p50 ms':>9}{'p95 ms':>9}"]

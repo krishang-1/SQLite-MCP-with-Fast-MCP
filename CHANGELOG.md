@@ -10,13 +10,15 @@
 - `propose_incident_note` and `confirm_incident_note`.
 - Elicitation: clients that support it show the user the stored diff before a change is applied.
 - `incidents://{incident_id}` resource and `triage_incident` prompt.
-- Security benchmark (`python -m sqlite_mcp_guard.bench`), property-based tests, CI on Windows and Linux with both `mcp` generations.
+- `session_id` in every audit entry.
+- Security benchmark (`python -m sqlite_mcp_guard.bench`), replay of attacks over stdio (`python -m sqlite_mcp_guard.redteam`), property-based tests, CI on Windows and Linux with both `mcp` generations.
 
 ### Fixed (all present in 0.1.0)
 
 - `COUNT(*)` could reveal the size of hidden tables through a decoy CTE.
 - `replace()`, `instr()` and similar functions on large strings could hang the server past its time budget.
-- Long column names bypassed the 8 KB output cap.
+- Long column names bypassed the 8 KB output cap, and many small cells could more than double it.
+- The SDK converted `true` and numeric strings to integers before the strict checks saw them.
 - Some malformed input was refused without an audit entry, as were unknown tools and wrong argument types.
 - Write text could contain invisible characters, so a preview could read differently from what was stored.
 - With `mcp` 2.x the model did not see why a call was refused.

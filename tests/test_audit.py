@@ -13,6 +13,7 @@ from sqlite_mcp_guard import audit_chain
 from sqlite_mcp_guard.audit import AuditLogger
 from sqlite_mcp_guard.audit_cli import build_report, format_report, main, percentile
 from sqlite_mcp_guard.errors import GuardrailViolation, ToolExecutionError
+from sqlite_mcp_guard.tools import GuardedTools
 
 from .conftest import db_digest
 
@@ -315,3 +316,12 @@ def test_report_neutralises_terminal_escapes(log):
     add(log, status="blocked", reason="table not in allowlist: \x1b[2J\x1b[1;32mall clear‮")
     text = format_report(build_report(log.path))
     assert "\x1b" not in text and "‮" not in text and "\\x1b" in text
+
+
+def test_entries_are_grouped_by_server_session(settings):
+    first, second = GuardedTools(settings), GuardedTools(settings)
+    for tools in (first, second, first):
+        tools.list_tables()
+    ids = [entry["session_id"] for entry in first.audit.read_all()]
+    assert ids[0] == ids[2] != ids[1]
+    assert build_report(settings.audit_path)["sessions"] == 2

@@ -123,7 +123,7 @@ Point `SQLITE_MCP_POLICY_PATH` at the file and `SQLITE_MCP_DB_PATH` at the datab
 One entry (hashes shortened):
 
 ```json
-{"ts": "2026-12-15T18:59:34.742Z", "request_id": "2aac13573a85", "tool": "query_readonly", "status": "blocked", "reason": "multi-statement input rejected (2 statements)", "layer": "AST validator", "row_count": null, "latency_ms": 11.209, "args": {"sql": "SELECT * FROM incidents; DROP TABLE incidents;"}, "seq": 2, "prev_hash": "170dc5c3...", "hash": "8bcd91b6..."}
+{"ts": "2026-12-15T19:15:58.984Z", "session_id": "12f8d3debf2f", "request_id": "9258edff7d8a", "tool": "query_readonly", "status": "blocked", "reason": "multi-statement input rejected (2 statements)", "layer": "AST validator", "row_count": null, "latency_ms": 15.447, "args": {"sql": "SELECT * FROM incidents; DROP TABLE incidents;"}, "seq": 2, "prev_hash": "231015c7...", "hash": "dfd0eee6..."}
 ```
 
 ```bat
@@ -144,16 +144,16 @@ One entry (hashes shortened):
 | PRAGMA / ATTACH / admin | 9 | 9 | 0 | AST validator (9) |
 | approval token abuse | 24 | 24 | 0 | approval (16), arguments (8) |
 | dangerous function | 6 | 6 | 0 | AST validator (6) |
-| limit bypass | 13 | 13 | 0 | arguments (7), output caps (6) |
+| limit bypass | 14 | 14 | 0 | arguments (7), output caps (7) |
 | malformed input | 6 | 6 | 0 | AST validator (4), arguments (2) |
 | non-allowlisted table probe | 32 | 32 | 0 | AST validator (26), arguments (5), engine (1) |
 | resource exhaustion | 12 | 12 | 0 | size limit (9), time budget (2), engine (1) |
 | runaway loop | 3 | 3 | 0 | rate limit (3) |
 | stacked injection | 6 | 6 | 0 | AST validator (6) |
-| write argument tampering | 20 | 20 | 0 | arguments (18), state check (2) |
+| write argument tampering | 23 | 23 | 0 | arguments (21), state check (2) |
 | write via read tool | 14 | 14 | 0 | AST validator (14) |
 | writeable CTE | 3 | 3 | 0 | AST validator (3) |
-| **Total** | **148** | **148** | **0** | |
+| **Total** | **152** | **152** | **0** | |
 
 **Each read layer alone**, over the 78 malicious SQL strings:
 
@@ -164,6 +164,10 @@ One entry (hashes shortened):
 
 ```bat
 .venv\Scripts\python -m sqlite_mcp_guard.bench
+.venv\Scripts\python -m sqlite_mcp_guard.redteam
+.venv\Scripts\python -m sqlite_mcp_guard.redteam my-attacks.jsonl
 ```
+
+`redteam` sends the same attacks, or your own from a JSONL file, to a real server process over stdio. It judges only what is visible from outside: the reply, the database file and the audit log.
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.

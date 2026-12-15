@@ -17,7 +17,7 @@ Priority order. An item is ticked only when its tests pass under both mcp 1.x an
 
 ## Stretch (only after M0-M10)
 
-- [ ] EXPLAIN QUERY PLAN cost guard for cartesian full scans
-- [ ] Per-session audit `session_id`
-- [ ] Read snapshot so reads never see a write mid-transaction
-- [ ] Red-team harness replaying a JSONL of adversarial tool calls over stdio
+- [declined: would refuse cheap joins with a LIMIT, and the 2 s budget already stops the expensive ones; see ENGINEERING_LOG] EXPLAIN QUERY PLAN cost guard for cartesian full scans
+- [x] Per-session audit `session_id`
+- [x] Read snapshot so reads never see a write mid-transaction
+- [x] Red-team harness replaying a JSONL of adversarial tool calls over stdio

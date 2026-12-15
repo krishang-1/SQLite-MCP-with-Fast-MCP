@@ -236,7 +236,11 @@ def _clip(value: object, max_cell_chars: int) -> tuple[object, bool]:
 
 
 def payload_size(body: dict[str, Any]) -> int:
-    return len(json.dumps(body, default=str, ensure_ascii=False).encode("utf-8"))
+    """Size in bytes as the client receives it. Both SDK generations indent results by 2.
+
+    For many small cells the indentation is most of the reply, so it has to count.
+    """
+    return len(json.dumps(body, default=str, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
 def shape_result(
