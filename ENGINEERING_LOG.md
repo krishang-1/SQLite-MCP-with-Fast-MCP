@@ -131,6 +131,17 @@ of each section.
 - **Cause:** the SDK refuses these calls before any guarded code runs.
 - **Fix:** they are logged as `rejected_call`, with any approval token reduced to a fingerprint.
 
+### M10: the source package would have included private files
+
+- **Symptom:** the default sdist contained `OVERNIGHT_PROMPT.md` and `overnight.bat`.
+- **Cause:** hatch reads `.gitignore`, not `.git/info/exclude`.
+- **Fix:** the sdist now has an explicit list of files. Nothing was published.
+
+### M10: the server reported an empty version to clients
+
+- **Fix:** it is set at startup under both SDKs. A test compares the version in the package, `pyproject.toml`, the changelog
+  and the running server.
+
 ## Decisions
 
 ### M1: `print` is a lint error

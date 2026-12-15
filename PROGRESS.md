@@ -3,9 +3,12 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 481 passed (mcp 2.3.0), 481 passed (mcp 1.30.0); attack cases: 407, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9
-- Needs Krishang: nothing yet
+- Tests: 482 passed (mcp 2.3.0), 482 passed (mcp 1.30.0); attack cases: 407, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10
+- Needs Krishang:
+  - Choose a license. The repo is public and has none, so nobody may legally reuse it.
+  - Turn on private vulnerability reporting (GitHub: Settings > Security). `SECURITY.md` points to it.
+  - Try the MCP Inspector command in the README. I could not run it, because the brief allows downloads from PyPI only.
 - How to review (cmd.exe):
 
 ```bat
@@ -70,3 +73,8 @@ the user the stored diff before a change is applied. All work over real stdio un
 
 New `ARCHITECTURE.md`, `SECURITY.md`, `CHANGELOG.md` and a shorter README. `scripts/capture_demo.py` records
 `docs/demo-transcript.md` from a real stdio session. Recording it exposed two bugs, both fixed. 481 tests and 407 attack cases pass in both environments.
+
+### Iteration 11: M10 release hygiene
+
+Version 0.2.0, `uv.lock`, and an sdist and wheel that build. All three entry points were smoke-tested from a fresh venv, and
+CI now builds and installs the wheel. 482 tests and 407 attack cases pass in both environments.

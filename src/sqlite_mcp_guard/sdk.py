@@ -18,7 +18,14 @@ except ImportError:  # mcp 1.x
 
 from mcp.types import ToolAnnotations
 
-__all__ = ["ClientVisibleError", "Context", "Server", "ToolAnnotations", "supports_elicitation"]
+__all__ = [
+    "ClientVisibleError",
+    "Context",
+    "Server",
+    "ToolAnnotations",
+    "set_server_version",
+    "supports_elicitation",
+]
 
 
 class ClientVisibleError(ResourceError):  # type: ignore[misc]
@@ -27,6 +34,13 @@ class ClientVisibleError(ResourceError):  # type: ignore[misc]
     mcp 2.x replaces the text of every other exception with "Error executing tool X". Of the
     classes it passes on, ResourceError is the only one honoured in both tools and resources.
     """
+
+
+def set_server_version(server: Server, version: str) -> None:
+    """Report our version to clients. Only 2.x accepts it as an argument, so set it afterwards."""
+    for name in ("_lowlevel_server", "_mcp_server"):  # 2.x, 1.x
+        if hasattr(server, name):
+            getattr(server, name).version = version
 
 
 def supports_elicitation(ctx: Context) -> bool:

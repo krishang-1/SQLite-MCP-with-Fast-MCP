@@ -10,11 +10,15 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tomllib
+from pathlib import Path
 
 import anyio
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+from sqlite_mcp_guard import __version__
 
 
 def _attr(obj, *names):
@@ -53,7 +57,8 @@ async def _session_run(db_path, audit_path):
     params = StdioServerParameters(command=sys.executable, args=["-m", "sqlite_mcp_guard"], env=env)
     out: dict = {}
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-        await session.initialize()
+        info = await session.initialize()
+        out["version"] = _attr(info, "serverInfo", "server_info").version
 
         tools = {t.name: t for t in (await session.list_tools()).tools}
         out["tools"] = tools
@@ -125,6 +130,13 @@ def test_tools_and_resources_are_registered(session_results):
     }
     assert session_results["resources"] == {"db://schema", "db://guardrails-policy"}
     assert "CREATE TABLE incidents" in session_results["schema_text"]
+
+
+def test_one_version_everywhere(session_results):
+    root = Path(__file__).resolve().parent.parent
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert session_results["version"] == project["version"] == __version__
+    assert f"## {__version__} (" in (root / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def test_incident_template_and_triage_prompt_over_the_wire(session_results):

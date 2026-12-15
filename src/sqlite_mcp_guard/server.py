@@ -17,7 +17,14 @@ from sqlite_mcp_guard.audit import summarize_validation_error
 from sqlite_mcp_guard.changes import INCIDENT_STATUSES
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.policy import PolicyError
-from sqlite_mcp_guard.sdk import ClientVisibleError, Context, Server, ToolAnnotations, supports_elicitation
+from sqlite_mcp_guard.sdk import (
+    ClientVisibleError,
+    Context,
+    Server,
+    ToolAnnotations,
+    set_server_version,
+    supports_elicitation,
+)
 from sqlite_mcp_guard.tools import AskUser, GuardedTools
 
 log = logging.getLogger("sqlite_mcp_guard")
@@ -71,6 +78,7 @@ class GuardedServer(Server):  # type: ignore[misc]
     def __init__(self, tools: GuardedTools) -> None:
         self._guarded_tools = tools
         super().__init__(name="sqlite-mcp-guard", instructions=SERVER_INSTRUCTIONS)
+        set_server_version(self, __version__)
 
     async def call_tool(self, name: str, arguments: dict[str, Any], *context: object) -> object:
         try:

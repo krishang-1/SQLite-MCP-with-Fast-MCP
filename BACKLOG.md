@@ -12,7 +12,7 @@ Priority order. An item is ticked only when its tests pass under both mcp 1.x an
 - [x] **M7: Declarative write actions.** Change-set registry, `propose_incident_note`.
 - [x] **M8: MCP polish.** `triage_incident` prompt, `incidents://{incident_id}` template, elicitation if viable.
 - [x] **M9: Docs.** ARCHITECTURE, SECURITY, CHANGELOG, README refresh, captured demo transcript.
-- [ ] **M10: Release hygiene.** 0.2.0, `uv.lock`, wheel build, entry-point smoke test.
+- [x] **M10: Release hygiene.** 0.2.0, `uv.lock`, wheel build, entry-point smoke test.
 - [ ] **Final: skeptical security review** of the whole night's work.
 
 ## Stretch (only after M0-M10)
