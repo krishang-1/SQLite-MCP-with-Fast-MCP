@@ -93,6 +93,27 @@ def test_trailing_semicolon_and_comments_are_fine(tools):
     assert tools.query_readonly(sql="SELECT count(*) FROM services; -- done")["rows"] == [[8]]
 
 
+def test_cte_scoping_accepts_every_legitimate_reference(tools):
+    for sql in (
+        "WITH a AS (SELECT 1 AS x), b AS (SELECT x FROM a) SELECT x FROM b",  # sibling CTE
+        "WITH a AS (SELECT 1 AS x) SELECT (SELECT x FROM a)",  # used in a nested subquery
+        "WITH a AS (SELECT 1 AS x) SELECT x FROM a UNION SELECT x FROM a",  # both branches
+        "SELECT x FROM (WITH a AS (SELECT 1 AS x) SELECT x FROM a)",  # WITH inside a subquery
+        "WITH incidents AS (SELECT 1 AS x) SELECT x FROM incidents",  # shadows an allowed table
+    ):
+        assert tools.query_readonly(sql=sql)["rows"] == [[1]], sql
+
+
+def test_text_functions_still_behave_like_sqlite(tools):
+    sql = "SELECT printf('%05.2f|%s|%d', 3.14159, 'x', 7), format('%s', 'y'), replace('aXa', 'X', '-'), 'abc' LIKE 'a%'"
+    assert tools.query_readonly(sql=sql)["rows"] == [["03.14|x|7", "y", "a-a", 1]]
+
+
+def test_non_finite_floats_stay_valid_json(tools):
+    result = tools.query_readonly(sql="SELECT 1e999, -1e999")
+    assert json.loads(json.dumps(result, allow_nan=False))["rows"] == [["inf", "-inf"]]
+
+
 def test_default_limit_is_25(tools):
     result = tools.query_readonly(sql="SELECT * FROM deployments")
     assert result["row_count"] == 20

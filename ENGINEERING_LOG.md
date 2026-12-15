@@ -15,6 +15,10 @@ of each section.
 | 4 | M2 | New `audit_chain.py` (hashing, segments, verification), `audit_cli.py` and `filelock.py`; `audit.py` only writes. | Verification must not depend on the code that writes the log. |
 | 5 | M2 | The newest `seq`/`hash` is also kept in `audit.jsonl.head`. | A chain cannot show that its last lines were deleted. New entries continue from the head, so a gap stays visible instead of healing. |
 | 6 | M2 | Tools refuse to run if the audit log cannot be opened for append. | Fail closed: no action without a record. Previously a write could commit and then fail to log. |
+| 7 | M3 | The authorizer is built per connection from the database's real object names. | SQLite reports `COUNT(*)` on a CTE and on a real table identically, so the engine layer has to know which names are real. |
+| 8 | M3 | CTE names count only where they are in scope; `x IN table` is refused. | A CTE declared anywhere in the query used to excuse a hidden table everywhere in it. |
+| 9 | M3 | Value size limit lowered from 1 MB to 64 KB, LIKE patterns capped at 256 bytes, `printf`/`format` raise on overflow. | One opcode cannot be interrupted, so the 2 s budget only works if each opcode is cheap. |
+| 10 | M3 | Column names are capped like cells; results that still do not fit are refused. | Column names come from the query and were not counted as untrusted output. |
 
 ## Issues faced
 
@@ -48,6 +52,33 @@ of each section.
 - **Fix:** remember the size and mtime of our own last write, and read the tail back only if they changed.
   Median is now 2.9 ms, including the lock.
 
+### M3: hidden table leak through both read layers (present in the baseline)
+
+- **Symptom:** `SELECT (SELECT count(*) FROM sqlite_master), (WITH sqlite_master AS (SELECT 1) SELECT 1)` returned 8,
+  the real row count of `sqlite_master`.
+- **Cause:** two independent mistakes lined up. The validator collected CTE names globally, and the authorizer allowed
+  any read without a schema name, on the wrong assumption that real tables always report one.
+- **Impact:** existence and row counts of hidden tables. Column values were still blocked.
+- **Fix:** both layers, separately. The fuzzer finds this leak by itself when the engine fix is removed.
+
+### M3: queries could hang far past the 2 s budget (present in the baseline)
+
+- **Symptom:** `instr()` or `replace()` on ~1 MB strings ran for more than 20 s.
+- **Cause:** the progress handler runs between opcodes, and one such call is a single opcode with quadratic cost.
+- **Fix:** smaller value and pattern limits. A killable worker process would also cover unknown slow functions, but it
+  adds a second process to every query. Rejected for now.
+
+### M3: 8 KB output cap bypass (present in the baseline)
+
+- **Symptom:** joining a CTE with a 3,000-character column alias to itself returned 15 KB.
+- **Fix:** column names are clipped to 128 characters.
+
+### M3: first version of the authorizer fix missed views
+
+- **Symptom:** a new test showed `COUNT(*)` on a hidden view still passing the engine layer.
+- **Fix:** also deny on the authorizer's fifth argument (the view being expanded). It can also be a CTE name, so it is
+  used only to deny, never to allow.
+
 ## Decisions
 
 ### M1: `print` is a lint error
@@ -68,3 +99,12 @@ test documents the limitation.
 ### M2: deleting `audit.jsonl` counts as tampering
 
 To reset the log on purpose, delete `audit.jsonl`, `audit.jsonl.head` and the rotated `audit.NNNNNN.jsonl` files together.
+
+### M3: non-interference instead of a list of forbidden reads
+
+The fuzzer runs each query on two databases that differ only in hidden data and compares the results. That needs no
+model of how a leak might happen, so it also covers ones nobody has thought of.
+
+### M3: fuzzing is deterministic by default
+
+CI must not fail at random. `HYPOTHESIS_PROFILE=deep` runs 5,000 random examples per property.

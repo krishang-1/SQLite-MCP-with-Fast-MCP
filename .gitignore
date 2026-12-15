@@ -9,6 +9,8 @@ venv/
 logs/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.hypothesis/
 
 # Runtime artefacts (regenerate with `sqlite-mcp-seed`)
 *.db

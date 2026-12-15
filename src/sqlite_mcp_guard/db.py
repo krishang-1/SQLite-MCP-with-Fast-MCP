@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
 
 _ALLOWED = frozenset(ALLOWED_TABLES)
+SqlValue = str | int | float | bytes | None
 _SQLITE_RECURSIVE = getattr(sqlite3, "SQLITE_RECURSIVE", 33)
 _SQLITE_FUNCTION = getattr(sqlite3, "SQLITE_FUNCTION", 31)
 
@@ -40,23 +42,72 @@ def readonly_uri(db_path: Path) -> str:
     return f"{Path(db_path).resolve().as_uri()}?mode=ro"
 
 
-def _authorizer(
-    action: int, arg1: str | None, arg2: str | None, db_name: str | None, _src: str | None
-) -> int:
+Authorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
+
+# A single opcode cannot be interrupted, so the progress-handler budget does not cover one slow
+# function call. instr/replace/trim cost up to len(x) * len(y) and LIKE costs len(text) *
+# len(pattern); these two limits keep the worst case well under a second.
+MAX_VALUE_BYTES = 64 * 1024
+MAX_LIKE_PATTERN_BYTES = 256
+
+
+def _real_object_names(conn: sqlite3.Connection) -> frozenset[str]:
+    """Every name that resolves to stored or virtual data, lower-cased."""
+    names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+    names |= {row[0] for row in conn.execute("PRAGMA module_list")}
+    return frozenset(name.lower() for name in names)
+
+
+def _make_authorizer(real_objects: frozenset[str]) -> Authorizer:
     """Engine-level allowlist, consulted by SQLite while it compiles each statement."""
-    if action == sqlite3.SQLITE_SELECT or action == _SQLITE_RECURSIVE:
-        return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_READ:
-        if db_name is None:
-            # Reads of a CTE / subquery result (e.g. COUNT(*) over a WITH). Real
-            # tables always report their schema ("main"), so this can't reach one.
+
+    def is_hidden(name: str) -> bool:
+        return name not in _ALLOWED and (name in real_objects or name.startswith(("sqlite_", "pragma_")))
+
+    def authorize(
+        action: int, arg1: str | None, arg2: str | None, db_name: str | None, source: str | None
+    ) -> int:
+        if source is not None and is_hidden(source.lower()):
+            # `source` is the view being expanded, or a CTE of that name. Good enough to deny on,
+            # but never to allow on: a query can name a CTE after an allowed view.
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_SELECT or action == _SQLITE_RECURSIVE:
             return sqlite3.SQLITE_OK
-        if db_name == "main" and (arg1 or "").lower() in _ALLOWED:
-            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_READ:
+            name = (arg1 or "").lower()
+            if db_name is None:
+                # A read that names no column, e.g. COUNT(*), carries no schema name. It looks the
+                # same for a CTE and for a real table, so real names have to be known up front.
+                return sqlite3.SQLITE_DENY if is_hidden(name) else sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_OK if db_name == "main" and name in _ALLOWED else sqlite3.SQLITE_DENY
+        if action == _SQLITE_FUNCTION:
+            denied = (arg2 or "").lower() in _ENGINE_DENIED_FUNCTIONS
+            return sqlite3.SQLITE_DENY if denied else sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
-    if action == _SQLITE_FUNCTION:
-        return sqlite3.SQLITE_DENY if (arg2 or "").lower() in _ENGINE_DENIED_FUNCTIONS else sqlite3.SQLITE_OK
-    return sqlite3.SQLITE_DENY
+
+    return authorize
+
+
+def _install_checked_printf(
+    conn: sqlite3.Connection, scratch: sqlite3.Connection, max_value_bytes: int
+) -> None:
+    """Make an oversized printf()/format() an error.
+
+    The built-in returns NULL once its output passes SQLITE_LIMIT_LENGTH, which would turn a
+    size violation into a silently wrong answer. The real work still happens in SQLite, on a
+    scratch connection with a larger (but bounded) limit.
+    """
+    scratch.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)
+
+    def checked_printf(*args: SqlValue) -> SqlValue:
+        placeholders = ",".join("?" * len(args))
+        value: SqlValue = scratch.execute(f"SELECT printf({placeholders})", args).fetchone()[0]
+        if isinstance(value, str) and len(value.encode("utf-8", "surrogatepass")) > max_value_bytes:
+            raise ValueError("printf result too big")
+        return value
+
+    for name in ("printf", "format"):
+        conn.create_function(name, -1, checked_printf, deterministic=True)
 
 
 def _open_readonly(db_path: Path) -> sqlite3.Connection:
@@ -73,16 +124,18 @@ def read_query(
     *,
     max_rows: int,
     timeout_s: float,
-    max_value_length: int = 1_000_000,
+    max_value_bytes: int = MAX_VALUE_BYTES,
 ) -> tuple[list[str], list[tuple[Any, ...]], bool]:
     """Run a validated SELECT. Returns (columns, rows, more_rows_available)."""
-    with closing(_open_readonly(db_path)) as conn:
-        if hasattr(conn, "setlimit"):
-            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max_value_length)
-            conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    with closing(_open_readonly(db_path)) as conn, closing(sqlite3.connect(":memory:")) as scratch:
+        authorizer = _make_authorizer(_real_object_names(conn))
+        _install_checked_printf(conn, scratch, max_value_bytes)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max_value_bytes)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_PATTERN_BYTES)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
         deadline = time.monotonic() + timeout_s
         conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
-        conn.set_authorizer(_authorizer)
+        conn.set_authorizer(authorizer)
         try:
             cur = conn.execute(sql)
             columns = [d[0] for d in (cur.description or [])]
@@ -97,7 +150,7 @@ def read_query(
                 ) from None
             if "interrupted" in msg:
                 raise GuardrailViolation(f"query exceeded the {timeout_s:g}s execution budget") from None
-            if "too big" in msg:
+            if "too big" in msg or "user-defined function raised" in msg:
                 raise GuardrailViolation("query produced a value larger than the size limit") from None
             if "readonly" in msg or "read-only" in msg:
                 raise GuardrailViolation("write attempted on read-only connection") from None

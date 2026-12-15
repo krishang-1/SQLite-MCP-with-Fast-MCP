@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -84,6 +85,21 @@ def _function_name(node: exp.Func) -> str:
     return node.sql_name().lower()
 
 
+def _is_cte_reference(table: exp.Table, name: str) -> bool:
+    """True if ``name`` resolves to a CTE that is in scope at ``table``.
+
+    Scope matters. If any CTE anywhere in the query counted, a decoy
+    ``(WITH sqlite_master AS (SELECT 1) SELECT 1)`` in one subquery would excuse a read of
+    the real ``sqlite_master`` in another.
+    """
+    node = table.parent
+    while node is not None:
+        if isinstance(node, exp.Query) and any(cte.alias_or_name.lower() == name for cte in node.ctes):
+            return True
+        node = node.parent
+    return False
+
+
 def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
     """Return the query if it is a single read-only SELECT over allowlisted tables."""
     if not isinstance(sql, str) or not sql.strip():
@@ -110,12 +126,15 @@ def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
         raise GuardrailViolation(f"only SELECT queries are allowed (got {type(root).__name__.upper()})")
 
     for node in root.walk():
+        if isinstance(node, exp.In) and node.args.get("field") is not None:
+            # `x IN some_table` reads a table without an exp.Table node, so the allowlist
+            # check below would never see it.
+            raise GuardrailViolation("IN needs a value list or a subquery, not a bare table name")
         if isinstance(node, FORBIDDEN_NODES):
             raise GuardrailViolation(f"forbidden operation inside query: {type(node).__name__.upper()}")
         if isinstance(node, exp.Func) and _function_name(node) in DENIED_FUNCTIONS:
             raise GuardrailViolation(f"function not allowed: {_function_name(node)}()")
 
-    cte_names = {cte.alias_or_name.lower() for cte in root.find_all(exp.CTE)}
     referenced: set[str] = set()
     for table in root.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
@@ -124,7 +143,7 @@ def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
         if table.args.get("db") is not None or table.args.get("catalog") is not None:
             raise GuardrailViolation("schema-qualified table names are not allowed")
         name = table.name.lower()
-        if name in cte_names:
+        if _is_cte_reference(table, name):
             continue
         if name not in ALLOWED_TABLE_SET:
             raise GuardrailViolation(f"table not in allowlist: {table.name}")
@@ -138,7 +157,12 @@ def validate_select(sql: object, *, max_chars: int = 4000) -> ValidatedQuery:
 # ---------------------------------------------------------------------------
 
 
+MAX_COLUMN_NAME_CHARS = 128
+
+
 def _clip(value: object, max_cell_chars: int) -> tuple[object, bool]:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value), False  # Infinity is not valid JSON and would break strict clients
     if isinstance(value, bytes):
         return f"<blob {len(value)} bytes>", True
     if isinstance(value, str) and len(value) > max_cell_chars:
@@ -161,7 +185,9 @@ def shape_result(
 ) -> dict[str, Any]:
     """Build the tool payload, dropping trailing rows until it fits ``max_bytes``."""
     clean_rows: list[list[Any]] = []
-    clipped = False
+    # Column names are model-controlled too (SELECT 1 AS "<3000 chars>"), so they are capped like cells.
+    short_columns = [_clip(c, MAX_COLUMN_NAME_CHARS) for c in columns]
+    clipped = any(was_clipped for _, was_clipped in short_columns)
     for row in rows:
         out = []
         for value in row:
@@ -178,7 +204,7 @@ def shape_result(
 
     def payload() -> dict[str, Any]:
         return {
-            "columns": columns,
+            "columns": [name for name, _ in short_columns],
             "rows": clean_rows,
             "row_count": len(clean_rows),
             "limit_applied": limit,
@@ -190,4 +216,6 @@ def shape_result(
         reasons.append(f"byte cap: trailing rows dropped to stay under {max_bytes} bytes")
         while clean_rows and payload_size(payload()) > max_bytes:
             clean_rows.pop()
+        if payload_size(payload()) > max_bytes:
+            raise GuardrailViolation("result has too many columns to fit the output cap; select fewer")
     return payload()

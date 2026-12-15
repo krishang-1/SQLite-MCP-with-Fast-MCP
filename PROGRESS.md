@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 161 passed (mcp 2.3.0), 161 passed (mcp 1.30.0); attack cases: 127, leaked: 0
-- Done: M0, M1, M2
+- Tests: 211 passed (mcp 2.3.0), 211 passed (mcp 1.30.0); attack cases: 174, leaked: 0
+- Done: M0, M1, M2, M3
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -33,3 +33,9 @@ No behaviour change; 123 passed in both environments.
 
 Hash chain with head file, inter-process lock, size-based rotation, `sqlite-mcp-audit verify` and `report`.
 Fixed three ways a call could escape the audit log. 161 passed in both environments, 127 attacks, 0 leaked.
+
+### Iteration 4: M3 fuzzing the validator
+
+Hypothesis tests (mutated attacks, non-interference on twin databases, output caps) and new handwritten attacks.
+Found and fixed a leak through both read layers, an uninterruptible hang and an 8 KB cap bypass, all present in
+the baseline. Each fix was undone once to confirm that a test fails without it.
