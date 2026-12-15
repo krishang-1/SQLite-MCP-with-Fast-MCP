@@ -10,13 +10,14 @@ import logging
 import sys
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from sqlite_mcp_guard import __version__
+from sqlite_mcp_guard.audit import summarize_validation_error
 from sqlite_mcp_guard.changes import INCIDENT_STATUSES
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.policy import PolicyError
-from sqlite_mcp_guard.sdk import Context, Server, ToolAnnotations, supports_elicitation
+from sqlite_mcp_guard.sdk import ClientVisibleError, Context, Server, ToolAnnotations, supports_elicitation
 from sqlite_mcp_guard.tools import AskUser, GuardedTools
 
 log = logging.getLogger("sqlite_mcp_guard")
@@ -64,6 +65,25 @@ NoteParam = Annotated[
 NoteTokenParam = Annotated[str, Field(description="approval_token returned by propose_incident_note.")]
 
 
+class GuardedServer(Server):  # type: ignore[misc]
+    """Also audits the calls the SDK refuses itself: unknown tools, missing or mistyped arguments."""
+
+    def __init__(self, tools: GuardedTools) -> None:
+        self._guarded_tools = tools
+        super().__init__(name="sqlite-mcp-guard", instructions=SERVER_INSTRUCTIONS)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], *context: object) -> object:
+        try:
+            return await super().call_tool(name, arguments, *context)
+        except Exception as exc:
+            cause = exc.__cause__
+            if isinstance(cause, ClientVisibleError):
+                raise  # came from an audited method, which has already recorded it
+            reason = summarize_validation_error(cause) if isinstance(cause, ValidationError) else str(exc)
+            self._guarded_tools.reject_call(requested_tool=name, arguments=arguments, reason=reason)
+            raise
+
+
 def build_server(tools: GuardedTools) -> Server:
     limits = tools.policy.limits
     table_param = Annotated[
@@ -88,7 +108,7 @@ def build_server(tools: GuardedTools) -> Server:
         ),
     ]
 
-    mcp = Server(name="sqlite-mcp-guard", instructions=SERVER_INSTRUCTIONS)
+    mcp = GuardedServer(tools)
 
     # ---------------------------------------------------------------- resources
     @mcp.resource(

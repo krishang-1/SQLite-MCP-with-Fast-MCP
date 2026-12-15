@@ -132,20 +132,15 @@ def test_database_text_cannot_forge_lines_in_the_approval_message(tools):
 # ---------------------------------------------------------------- over the wire
 
 
-async def _run_client(db_path, audit_path, callback, extra_env=None):
-    env = {
-        **os.environ,
-        "SQLITE_MCP_DB_PATH": str(db_path),
-        "SQLITE_MCP_AUDIT_PATH": str(audit_path),
-        **(extra_env or {}),
-    }
+async def _run_client(db_path, audit_path, callback, action):
+    env = {**os.environ, "SQLITE_MCP_DB_PATH": str(db_path), "SQLITE_MCP_AUDIT_PATH": str(audit_path)}
     params = StdioServerParameters(command=sys.executable, args=["-m", "sqlite_mcp_guard"], env=env)
     async with stdio_client(params) as (read, write):  # noqa: SIM117
         async with ClientSession(read, write, elicitation_callback=callback) as session:
             await session.initialize()
-            proposal = await session.call_tool("propose_incident_note", SAMPLE_PROPOSALS["incident_note"])
+            proposal = await session.call_tool(f"propose_{action}", SAMPLE_PROPOSALS[action])
             token = _payload(proposal)["approval_token"]
-            return await session.call_tool("confirm_incident_note", {"approval_token": token})
+            return await session.call_tool(f"confirm_{action}", {"approval_token": token})
 
 
 @pytest.mark.parametrize(
@@ -168,7 +163,7 @@ def test_real_client_decides(db_path, tmp_path, answer, committed):
         return answer
 
     audit_path = tmp_path / "audit.jsonl"
-    result = anyio.run(_run_client, db_path, audit_path, callback)
+    result = anyio.run(_run_client, db_path, audit_path, callback, "incident_note")
     assert len(messages) == 1 and "Warehouse recount scheduled." in messages[0]
     assert bool(_attr(result, "isError", "is_error")) is not committed
     last = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
@@ -176,8 +171,24 @@ def test_real_client_decides(db_path, tmp_path, answer, committed):
     assert audit_chain.verify(audit_path).ok
 
 
+@every_action
+@pytest.mark.attack("user decision")
+def test_every_confirm_tool_asks_the_user(db_path, tmp_path, action):
+    asked = []
+
+    async def decline(context, params):
+        asked.append(params.message)
+        return ElicitResult(action="decline")
+
+    before = db_digest(db_path)
+    result = anyio.run(_run_client, db_path, tmp_path / "audit.jsonl", decline, action)
+    assert len(asked) == 1 and action in asked[0]
+    assert _attr(result, "isError", "is_error") is True
+    assert db_digest(db_path) == before
+
+
 def test_client_without_elicitation_uses_the_token_flow(db_path, tmp_path):
-    result = anyio.run(_run_client, db_path, tmp_path / "audit.jsonl", None)
+    result = anyio.run(_run_client, db_path, tmp_path / "audit.jsonl", None, "incident_note")
     assert _payload(result)["status"] == "committed"
 
 

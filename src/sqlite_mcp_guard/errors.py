@@ -8,6 +8,8 @@ message, so stack traces and file paths never leak into the context window.
 
 from typing import Literal
 
+from sqlite_mcp_guard.sdk import ClientVisibleError
+
 Layer = Literal[
     "arguments",  # strict pydantic validation
     "AST validator",
@@ -23,7 +25,7 @@ Layer = Literal[
 ]
 
 
-class GuardrailViolation(Exception):
+class GuardrailViolation(ClientVisibleError):
     """A request was refused by policy. ``layer`` names the defence that refused it."""
 
     def __init__(self, message: str, *, layer: Layer) -> None:
@@ -38,5 +40,5 @@ class ApprovalError(GuardrailViolation):
         super().__init__(message, layer="approval")
 
 
-class ToolExecutionError(Exception):
+class ToolExecutionError(ClientVisibleError):
     """Unexpected internal failure, reported to the model without details."""

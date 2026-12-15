@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from sqlite_mcp_guard import db
 from sqlite_mcp_guard.approval import ApprovalStore, fingerprint
-from sqlite_mcp_guard.audit import AuditLogger, audited, audited_async
+from sqlite_mcp_guard.audit import AuditLogger, audited, audited_async, loggable
 from sqlite_mcp_guard.catalog import access_rules, load_catalog
 from sqlite_mcp_guard.changes import (
     ACTIONS,
@@ -133,6 +133,14 @@ def parse_incident_id(value: object) -> int:
 def _redact_token(kwargs: dict[str, Any]) -> dict[str, Any]:
     token = kwargs.get("approval_token")
     return {"token_fp": fingerprint(token) if isinstance(token, str) else repr(type(token))}
+
+
+def _redact_rejected(kwargs: dict[str, Any]) -> dict[str, Any]:
+    arguments = dict(kwargs["arguments"] or {})
+    if "approval_token" in arguments:  # could be a real token sent to the wrong tool
+        arguments.update(_redact_token(arguments))
+        del arguments["approval_token"]
+    return {"requested_tool": loggable(kwargs["requested_tool"]), "arguments": loggable(arguments)}
 
 
 class GuardedTools:
@@ -325,6 +333,11 @@ class GuardedTools:
         self, *, approval_token: object, ask: AskUser
     ) -> dict[str, Any]:
         return await self._confirm_with_user("incident_note", approval_token, ask)
+
+    @audited("rejected_call", redact=_redact_rejected)
+    def reject_call(self, *, requested_tool: str, arguments: object, reason: str) -> dict[str, Any]:
+        """Record a call that the MCP SDK refused before it reached a method of this class."""
+        raise GuardrailViolation(reason, layer="arguments")
 
     # -------------------------------------------------------------- resources
 

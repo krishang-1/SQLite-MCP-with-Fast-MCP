@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sqlite-mcp-guard"
-version = "0.1.0"
-description = "Guardrailed SQLite MCP server: AST-validated read-only SQL, engine-level authorizer, two-step human-approved writes, and JSONL audit logging."
+version = "0.2.0"
+description = "Guardrailed SQLite MCP server: validated read-only SQL, engine-level authorizer, two-step approved writes and a tamper-evident audit log."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Krishang" }]
@@ -49,7 +49,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ANN", "T20"]
 "src/sqlite_mcp_guard/seed.py" = ["E501"]  # prose in the demo data
 "src/sqlite_mcp_guard/attack_corpus.py" = ["E501", "S608"]  # attack strings
 # Tests assert, use long attack strings, and do not need annotations.
-"tests/*" = ["S101", "ANN", "E501", "S603", "S608", "RUF001"]
+"tests/*" = ["S101", "S105", "ANN", "E501", "S603", "S608", "RUF001"]
 
 [tool.mypy]
 strict = true
@@ -61,6 +61,7 @@ files = ["src"]
 # Both SDK generations are supported and their types disagree, so treat mcp as untyped.
 module = "mcp.*"
 follow_imports = "skip"
+ignore_missing_imports = true  # each generation lacks some modules of the other
 
 [[tool.mypy.overrides]]
 # The SDK decorators are untyped as a result of the override above.

@@ -36,6 +36,18 @@ def _payload(result) -> dict:
     return json.loads(result.content[0].text)
 
 
+SECRET_TOKEN = "Zm9yZ2VkLXRva2VuLWZvci10ZXN0aW5nISE"
+# The SDK refuses these itself, before any guarded method runs.
+SDK_REJECTED = [
+    ("query_readonly", {"sql": 123}),
+    ("query_readonly", {"sql": {"nested": "SELECT 1"}}),
+    ("query_readonly", {}),
+    ("query_readonly", {"sql": "SELECT 1", "limit": "lots"}),
+    ("confirm_incident_note", {"approval_token": None}),
+    ("drop_everything", {"approval_token": SECRET_TOKEN}),
+]
+
+
 async def _session_run(db_path, audit_path):
     env = {**os.environ, "SQLITE_MCP_DB_PATH": str(db_path), "SQLITE_MCP_AUDIT_PATH": str(audit_path)}
     params = StdioServerParameters(command=sys.executable, args=["-m", "sqlite_mcp_guard"], env=env)
@@ -76,6 +88,8 @@ async def _session_run(db_path, audit_path):
             "query_readonly", {"sql": "SELECT * FROM incidents; DROP TABLE incidents;"}
         )
         out["too_many"] = await session.call_tool("query_readonly", {"sql": "SELECT 1", "limit": 5000})
+
+        out["sdk_rejected"] = [await session.call_tool(tool, args) for tool, args in SDK_REJECTED]
 
         proposal = await session.call_tool(
             "propose_incident_status_update",
@@ -125,6 +139,8 @@ def test_incident_template_and_triage_prompt_over_the_wire(session_results):
 def test_bad_resource_and_prompt_arguments_fail_without_leaking(session_results, key):
     error = session_results[key]
     assert isinstance(error, str), f"{key} was accepted"
+    if key == "bad_resource":  # mcp 2.x gives no reason for prompts
+        assert "incident_id must be a positive whole number" in error
     assert "Traceback" not in error and ".py" not in error and "\\" not in error
 
 
@@ -150,15 +166,20 @@ def test_reads_work_and_attacks_fail_over_the_wire(session_results):
     assert not _attr(ok, "isError", "is_error")
     assert _payload(ok)["rows"] == [["auth-service"], ["checkout-web"], ["feature-flags"]]
 
-    for key in ("blocked", "too_many"):
+    for key, reason in (
+        ("blocked", "multi-statement input rejected"),
+        ("too_many", "must be at most 50"),
+    ):
         res = session_results[key]
         assert _attr(res, "isError", "is_error") is True
         assert "Traceback" not in res.content[0].text
+        assert reason in res.content[0].text, "the model must learn why, or it cannot correct itself"
 
 
 def test_two_step_write_and_replay_over_the_wire(session_results):
     assert _payload(session_results["commit"])["status"] == "committed"
     assert _attr(session_results["replay"], "isError", "is_error") is True
+    assert "already-used approval token" in session_results["replay"].content[0].text
 
 
 def test_server_wrote_audit_log_for_every_call(session_results):
@@ -167,3 +188,16 @@ def test_server_wrote_audit_log_for_every_call(session_results):
     assert ("confirm_incident_status_update", "allowed") in statuses
     assert ("confirm_incident_status_update", "blocked") in statuses
     assert ("resource:db://schema", "allowed") in statuses
+
+
+@pytest.mark.parametrize("index", range(len(SDK_REJECTED)))
+@pytest.mark.attack("audit evasion")
+def test_calls_rejected_by_the_sdk_are_audited(session_results, index):
+    """A model probing for tools or argument types must leave a trace, like any other blocked call."""
+    result = session_results["sdk_rejected"][index]
+    assert _attr(result, "isError", "is_error") is True
+    entries = [e for e in session_results["audit"] if e["tool"] == "rejected_call"]
+    assert len(entries) == len(SDK_REJECTED), "exactly one entry per rejected call"
+    assert entries[index]["status"] == "blocked"
+    assert entries[index]["args"]["requested_tool"] == SDK_REJECTED[index][0]
+    assert SECRET_TOKEN not in json.dumps(entries)

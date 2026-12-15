@@ -201,7 +201,7 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "...[truncated]"
 
 
-def _loggable(value: object) -> object:
+def loggable(value: object) -> object:
     """Bound one argument so that logging it can neither fail nor bloat the log.
 
     Arguments are attacker-controlled. If one could make the audit write raise (a huge
@@ -220,7 +220,7 @@ def _loggable(value: object) -> object:
 
 
 def _default_redact(kwargs: dict[str, Any]) -> dict[str, Any]:
-    return {key: _loggable(value) for key, value in kwargs.items()}
+    return {key: loggable(value) for key, value in kwargs.items()}
 
 
 @contextmanager

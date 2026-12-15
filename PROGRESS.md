@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 471 passed (mcp 2.3.0), 471 passed (mcp 1.30.0); attack cases: 397, leaked: 0
-- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8
+- Tests: 481 passed (mcp 2.3.0), 481 passed (mcp 1.30.0); attack cases: 407, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5, M6, M7, M8, M9
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -65,3 +65,8 @@ tool names are unchanged. Every token attack runs against every registered actio
 
 `triage_incident` prompt, `incidents://{incident_id}` resource template, and elicitation: clients that support it show
 the user the stored diff before a change is applied. All work over real stdio under both SDKs. 471 tests and 397 attack cases pass in both environments.
+
+### Iteration 10: M9 docs
+
+New `ARCHITECTURE.md`, `SECURITY.md`, `CHANGELOG.md` and a shorter README. `scripts/capture_demo.py` records
+`docs/demo-transcript.md` from a real stdio session. Recording it exposed two bugs, both fixed. 481 tests and 407 attack cases pass in both environments.

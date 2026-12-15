@@ -10,13 +10,23 @@ from __future__ import annotations
 try:  # mcp >= 2
     from mcp.server.mcpserver import Context
     from mcp.server.mcpserver import MCPServer as Server
+    from mcp.server.mcpserver.exceptions import ResourceError
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import Context
     from mcp.server.fastmcp import FastMCP as Server
+    from mcp.server.fastmcp.exceptions import ResourceError
 
 from mcp.types import ToolAnnotations
 
-__all__ = ["Context", "Server", "ToolAnnotations", "supports_elicitation"]
+__all__ = ["ClientVisibleError", "Context", "Server", "ToolAnnotations", "supports_elicitation"]
+
+
+class ClientVisibleError(ResourceError):  # type: ignore[misc]
+    """An exception whose message is meant for the model.
+
+    mcp 2.x replaces the text of every other exception with "Error executing tool X". Of the
+    classes it passes on, ResourceError is the only one honoured in both tools and resources.
+    """
 
 
 def supports_elicitation(ctx: Context) -> bool:

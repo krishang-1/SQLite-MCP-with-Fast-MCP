@@ -20,7 +20,7 @@ from sqlite_mcp_guard.policy import Policy, PolicyError, TablePolicy, Writes, lo
 from sqlite_mcp_guard.tools import GuardedTools
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "policy.example.toml"
-SECRET = "SECRET-7f3a"  # noqa: S105
+SECRET = "SECRET-7f3a"
 
 
 @pytest.fixture

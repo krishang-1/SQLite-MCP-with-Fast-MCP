@@ -31,6 +31,8 @@ of each section.
 | 20 | M8 | With elicitation, `confirm_*` asks the user through the client before applying (`writes.elicitation`: auto, required, off). | A token only proves that a proposal existed. Here the server shows its own stored diff, and the model cannot answer the question. |
 | 21 | M8 | `@audited` is split into a shared context manager with sync and async wrappers. | Waiting for the user needs a coroutine. Both wrappers log every outcome the same way, including cancellation. |
 | 22 | M8 | The incident resource uses the same validator, read path and caps as model-written SQL. | No second, weaker way to read the database. |
+| 23 | M9 | `GuardrailViolation` and `ToolExecutionError` now derive from an exception class both SDKs pass on to the client. | See the first issue below. |
+| 24 | M9 | `GuardedServer` overrides `call_tool` to audit calls the SDK refuses. | See the second issue below. These calls are rate limited as well. |
 
 ## Issues faced
 
@@ -116,6 +118,18 @@ of each section.
 - **Symptom:** `reason` accepted bidirectional overrides and zero-width characters.
 - **Impact:** the user could approve text that displays differently from the stored text.
 - **Fix:** control, format, private-use and unassigned characters are refused in all write text.
+
+### M9: with mcp 2.x the model never saw why a call was refused (present in the baseline)
+
+- **Symptom:** the recorded demo showed `Error executing tool query_readonly` and nothing else.
+- **Cause:** 2.x hides the text of any exception that is not its own type. The stdio tests checked the error flag, not the text.
+- **Fix:** a shared base class in `sdk.py`, and the tests now check the reason. Bad prompt arguments still give a generic error on 2.x.
+
+### M9: unknown tools and wrong argument types were not audited (present in the baseline)
+
+- **Symptom:** found while checking the README claim that every call is logged.
+- **Cause:** the SDK refuses these calls before any guarded code runs.
+- **Fix:** they are logged as `rejected_call`, with any approval token reduced to a fingerprint.
 
 ## Decisions
 
@@ -213,3 +227,7 @@ the client supports it.
 ### M8: the triage prompt contains only the incident number
 
 A prompt speaks with the user's voice. Quoting a title or note in it would turn injected text into an instruction.
+
+### M9: the threat table moved from the README to `SECURITY.md`
+
+The README stays short enough to read. Nothing was dropped from the table.
