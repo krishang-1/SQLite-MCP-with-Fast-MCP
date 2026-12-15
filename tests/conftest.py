@@ -36,7 +36,8 @@ def db_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def settings(db_path: Path, tmp_path: Path) -> Settings:
-    return Settings(db_path=db_path, audit_path=tmp_path / "audit.jsonl", query_timeout_s=0.5)
+    # Rate limiting is off here so that it cannot mask another guardrail; test_ratelimit.py turns it on.
+    return Settings(db_path=db_path, audit_path=tmp_path / "audit.jsonl", query_timeout_s=0.5, rate_limits={})
 
 
 @pytest.fixture

@@ -1,6 +1,6 @@
 {
-  "attempts": 119,
-  "blocked": 119,
+  "attempts": 121,
+  "blocked": 121,
   "leaked": 0,
   "each_layer_alone": {
     "sql_attacks": 78,
@@ -87,6 +87,14 @@
         "size limit": 9,
         "time budget": 2,
         "engine": 1
+      }
+    },
+    "runaway loop": {
+      "attempts": 2,
+      "blocked": 2,
+      "leaked": [],
+      "layers": {
+        "rate limit": 2
       }
     },
     "stacked injection": {

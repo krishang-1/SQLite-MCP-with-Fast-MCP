@@ -21,6 +21,7 @@ of each section.
 | 10 | M3 | Column names are capped like cells; results that still do not fit are refused. | Column names come from the query and were not counted as untrusted output. |
 | 11 | M4 | Every refusal carries a structured `layer`, also written to the audit log. | The brief suggested deriving it from the reason text. That would break silently whenever a message is reworded. |
 | 12 | M4 | Attack corpus moved from the tests into the package (`attack_corpus.py`). | Tests and benchmark run the same attacks, so their numbers cannot drift apart. |
+| 13 | M5 | New `ratelimit.py`; the check runs inside `@audited`, before the tool body. | Refusals are logged like any other, and a rate-limited confirm does not burn the approval token. |
 
 ## Issues faced
 
@@ -120,3 +121,13 @@ A test disables the validator and checks that the benchmark then reports a leak.
 The report lists the attack ids each read layer does not refuse with the other switched off. None of the ones the
 engine lets run write anything or read hidden data: empty statements, `EXPLAIN`, a bare `VALUES`, and the qualified
 name of an allowed table.
+
+### M5: refused calls count towards the limit
+
+The main target is a model retrying a refused query in a loop, so refusals have to use up the budget. The error text
+tells the model to stop and ask the user.
+
+### M5: rate limiting is off in the other security tests
+
+Otherwise it could stop an attack before the guardrail under test sees it. `test_ratelimit.py` and two benchmark
+scenarios cover it with the default limits.

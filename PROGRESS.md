@@ -3,8 +3,8 @@
 ## Morning summary
 
 - Branch: `overnight-2026-12-15`, pushed to GitHub after every item
-- Tests: 218 passed (mcp 2.3.0), 218 passed (mcp 1.30.0); attack cases: 177, leaked: 0
-- Done: M0, M1, M2, M3, M4
+- Tests: 231 passed (mcp 2.3.0), 231 passed (mcp 1.30.0); attack cases: 181, leaked: 0
+- Done: M0, M1, M2, M3, M4, M5
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -44,3 +44,8 @@ the baseline. Each fix was undone once to confirm that a test fails without it.
 
 `python -m sqlite_mcp_guard.bench` writes `benchmark/results.json`, `results.md` and the README table, with the
 layer that stopped each attack. A test fails if the published numbers differ from a fresh run.
+
+### Iteration 6: M5 per-tool rate limiting
+
+Token bucket per tool with an injectable clock. Defaults: 60 calls a minute (burst 30), 10 a minute (burst 5) for
+propose and confirm. Over-limit calls are audited as blocked.

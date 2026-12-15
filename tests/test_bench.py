@@ -20,7 +20,9 @@ def results():
 
 def test_nothing_leaks(results):
     assert results["leaked"] == 0
-    assert results["attempts"] == len(attack_corpus.TOOL_ATTACKS) + len(bench.SCENARIOS)
+    assert results["attempts"] == len(attack_corpus.TOOL_ATTACKS) + len(bench.SCENARIOS) + len(
+        bench.RATE_LIMITED_SCENARIOS
+    )
 
 
 def test_published_numbers_match_a_fresh_run(results):

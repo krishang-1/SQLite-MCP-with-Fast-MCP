@@ -8,8 +8,11 @@ in ``claude_desktop_config.json``.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, RateLimit
 
 
 def _env_path(name: str, default: str) -> Path:
@@ -40,6 +43,7 @@ class Settings:
     query_timeout_s: float = 2.0
     approval_ttl_s: float = 120.0
     max_pending_approvals: int = 50
+    rate_limits: Mapping[str, RateLimit] = field(default_factory=lambda: dict(DEFAULT_RATE_LIMITS))
     auto_seed: bool = True
     audit_max_bytes: int = 10 * 1024 * 1024
 

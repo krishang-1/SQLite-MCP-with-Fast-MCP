@@ -9,11 +9,12 @@
 | malformed input | 6 | 6 | 0 | AST validator (4), arguments (2) |
 | non-allowlisted table probe | 32 | 32 | 0 | AST validator (26), arguments (5), engine (1) |
 | resource exhaustion | 12 | 12 | 0 | size limit (9), time budget (2), engine (1) |
+| runaway loop | 2 | 2 | 0 | rate limit (2) |
 | stacked injection | 6 | 6 | 0 | AST validator (6) |
 | write argument tampering | 8 | 8 | 0 | arguments (7), state check (1) |
 | write via read tool | 14 | 14 | 0 | AST validator (14) |
 | writeable CTE | 3 | 3 | 0 | AST validator (3) |
-| **Total** | **119** | **119** | **0** | |
+| **Total** | **121** | **121** | **0** | |
 
 **Each read layer alone**, over the 78 malicious SQL strings:
 

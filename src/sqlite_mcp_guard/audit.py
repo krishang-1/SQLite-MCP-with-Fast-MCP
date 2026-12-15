@@ -32,6 +32,7 @@ from pydantic import ValidationError
 from sqlite_mcp_guard import audit_chain
 from sqlite_mcp_guard.errors import GuardrailViolation, Layer, ToolExecutionError
 from sqlite_mcp_guard.filelock import exclusive_lock
+from sqlite_mcp_guard.ratelimit import RateLimiter
 
 log = logging.getLogger("sqlite_mcp_guard")  # configured to stderr in server.main()
 
@@ -41,12 +42,14 @@ MAX_ARG_CHARS = 500
 MAX_REASON_CHARS = 1000
 
 
-class HasAudit(Protocol):
+class ToolHost(Protocol):
     @property
     def audit(self) -> AuditLogger: ...
+    @property
+    def limiter(self) -> RateLimiter: ...
 
 
-S = TypeVar("S", bound=HasAudit)
+S = TypeVar("S", bound=ToolHost)
 P = ParamSpec("P")
 ToolMethod = Callable[Concatenate[S, P], dict[str, Any]]
 
@@ -258,6 +261,7 @@ def audited(
                 )
 
             try:
+                self.limiter.check(tool)  # inside the audited block, so refusals are logged too
                 result = fn(self, *args, **kwargs)
             except ValidationError as exc:
                 reason = summarize_validation_error(exc)

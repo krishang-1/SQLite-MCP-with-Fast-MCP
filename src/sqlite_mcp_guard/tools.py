@@ -23,6 +23,7 @@ from sqlite_mcp_guard.audit import AuditLogger, audited
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import shape_result, validate_select
+from sqlite_mcp_guard.ratelimit import DEFAULT_TOOL, RateLimiter
 
 TableName = Literal["services", "deployments", "incidents", "incident_audit_notes"]
 IncidentStatus = Literal["open", "investigating", "mitigated", "resolved"]
@@ -79,6 +80,7 @@ class GuardedTools:
     ) -> None:
         self.settings = settings
         self.audit = audit or AuditLogger(settings.audit_path, max_bytes=settings.audit_max_bytes)
+        self.limiter = RateLimiter(settings.rate_limits, clock=clock)
         self.approvals = ApprovalStore(
             ttl_s=settings.approval_ttl_s,
             max_pending=settings.max_pending_approvals,
@@ -217,6 +219,16 @@ class GuardedTools:
         return {"text": guardrails_policy(self.settings), "row_count": None}
 
 
+def _describe_rate_limits(s: Settings) -> str:
+    if not s.rate_limits:
+        return "- None configured."
+    return "\n".join(
+        f"- {'every other tool' if tool == DEFAULT_TOOL else tool}: "
+        f"{limit.per_minute:g} calls per minute, at most {limit.burst} at once"
+        for tool, limit in sorted(s.rate_limits.items(), reverse=True)
+    )
+
+
 def guardrails_policy(s: Settings) -> str:
     return f"""# Guardrails policy (read this before using the tools)
 
@@ -243,6 +255,10 @@ def guardrails_policy(s: Settings) -> str:
 - Tokens are single-use, expire after {s.approval_ttl_s:g}s and are bound to the incident's
   status at proposal time. If anything changed, propose again.
 - Every change appends a note to incident_audit_notes and is logged.
+
+## Rate limits
+{_describe_rate_limits(s)}
+- Retrying a refused call uses up the same budget. Stop and ask the user instead.
 
 ## Audit
 Every tool call, allowed or blocked, is written to an append-only JSONL audit log.

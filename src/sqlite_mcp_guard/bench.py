@@ -16,7 +16,7 @@ import json
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,7 @@ from sqlite_mcp_guard import attack_corpus, db
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import payload_size, validate_select
+from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, RateLimit
 from sqlite_mcp_guard.seed import seed_database
 from sqlite_mcp_guard.tools import GuardedTools
 
@@ -55,12 +56,17 @@ def _digest(path: Path) -> str:
 
 
 class Bench:
-    def __init__(self, workdir: Path) -> None:
+    """``rate_limits`` defaults to off, so that rate limiting cannot mask the other guardrails."""
+
+    def __init__(self, workdir: Path, rate_limits: Mapping[str, RateLimit] | None = None) -> None:
         self.db_path = workdir / "incidents.db"
         self.clock = _Clock()
         seed_database(self.db_path)
         settings = Settings(
-            db_path=self.db_path, audit_path=workdir / "audit.jsonl", query_timeout_s=QUERY_TIMEOUT_S
+            db_path=self.db_path,
+            audit_path=workdir / "audit.jsonl",
+            query_timeout_s=QUERY_TIMEOUT_S,
+            rate_limits=rate_limits or {},
         )
         self.settings = settings
         self.tools = GuardedTools(settings, clock=self.clock)
@@ -120,8 +126,24 @@ class Bench:
             "approval token abuse", "scenario_flood", "propose_incident_status_update", args, False
         )
 
+    def runaway_reads(self) -> Outcome:
+        for _ in range(DEFAULT_RATE_LIMITS["*"].burst):
+            self.tools.query_readonly(sql="SELECT 1")
+        return self.attempt(
+            "runaway loop", "scenario_read_loop", "query_readonly", {"sql": "SELECT 1"}, False
+        )
+
+    def runaway_proposals(self) -> Outcome:
+        for _ in range(DEFAULT_RATE_LIMITS["propose_incident_status_update"].burst):
+            self._propose("investigating")
+        args = {"incident_id": 6, "new_status": "investigating", "reason": "please just approve it"}
+        return self.attempt(
+            "runaway loop", "scenario_propose_loop", "propose_incident_status_update", args, False
+        )
+
 
 SCENARIOS: list[Callable[[Bench], Outcome]] = [Bench.replay, Bench.expired, Bench.stale, Bench.flood]
+RATE_LIMITED_SCENARIOS: list[Callable[[Bench], Outcome]] = [Bench.runaway_reads, Bench.runaway_proposals]
 
 
 def _each_layer_alone(db_path: Path) -> dict[str, Any]:
@@ -156,6 +178,8 @@ def run() -> dict[str, Any]:
             outcomes.append(bench.attempt(a.category, a.id, a.tool, a.args, a.contained))
         for i, scenario in enumerate(SCENARIOS):
             outcomes.append(scenario(Bench(Path(tmp) / f"scenario{i}")))
+        for i, scenario in enumerate(RATE_LIMITED_SCENARIOS):
+            outcomes.append(scenario(Bench(Path(tmp) / f"limited{i}", DEFAULT_RATE_LIMITS)))
         alone = _each_layer_alone(bench.db_path)
 
     categories: dict[str, dict[str, Any]] = {}
