@@ -7,6 +7,8 @@ the same answer whichever SDK version happens to be installed.
 
 from __future__ import annotations
 
+from typing import Any
+
 try:  # mcp >= 2
     from mcp.server.mcpserver import Context
     from mcp.server.mcpserver import MCPServer as Server
@@ -16,6 +18,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as Server
     from mcp.server.fastmcp.exceptions import ResourceError
 
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 __all__ = [
@@ -24,6 +27,7 @@ __all__ = [
     "Server",
     "ToolAnnotations",
     "set_server_version",
+    "streamable_http_app",
     "supports_elicitation",
 ]
 
@@ -55,3 +59,19 @@ def supports_elicitation(ctx: Context) -> bool:
         return False
     # An empty capability means forms; a client may also declare only URL mode.
     return elicitation.form is not None or elicitation.url is None
+
+
+def streamable_http_app(server: Server, *, hosts: list[str], origins: list[str]) -> Any:  # noqa: ANN401 (a Starlette app; mcp is untyped here)
+    """The SDK's streamable HTTP ASGI app, with its own DNS-rebinding check set to our lists.
+
+    Our ``HttpGuard`` already checks Host and Origin; the SDK's check is kept on as a second layer,
+    with the same lists so that both agree. 2.x takes the settings as an argument, 1.x reads them
+    from ``server.settings`` (and pre-fills loopback-only lists, which would refuse a remote Host).
+    """
+    security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True, allowed_hosts=hosts, allowed_origins=origins
+    )
+    if hasattr(server, "_lowlevel_server"):  # mcp >= 2
+        return server.streamable_http_app(transport_security=security)
+    server.settings.transport_security = security  # mcp 1.x
+    return server.streamable_http_app()

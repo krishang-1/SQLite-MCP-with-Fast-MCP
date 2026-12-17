@@ -486,3 +486,27 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   declares 10 MB, sends 10 bytes and expects 413 at once (without the pre-check the server waits for the rest and the
   client times out). All 18 caught, unmutated copy passes.
 - **Trap (new):** `httpx` is a dependency of mcp 1.x but not of mcp 2.3.0. Do not import it in tests or code.
+
+### N2b: the HTTP transport, wired
+
+- **Shape:** `--transport http` builds the SDK's streamable HTTP app (`sdk.streamable_http_app`: 2.x takes the
+  settings as an argument, 1.x reads `server.settings`) and wraps it in `HttpGuard`, outermost, so every refusal
+  happens before the SDK parses a byte. `http_transport.serve` runs `check_bind` before anything listens; `main`
+  turns `HttpConfigError` into exit 1 with the reason on stderr, the same way a bad policy is handled.
+- **Decisions:**
+  - The SDK's own DNS-rebinding check is kept on, with our host and origin lists. 1.x pre-fills it with loopback-only
+    lists when constructed with the default host, which would refuse a correct remote `Host`; setting the lists
+    explicitly makes both layers agree. Through the guard this second layer is unobservable (the guard refuses
+    first), so a test hits the SDK app directly to pin it.
+  - With `--allow-remote`, the bind address itself (`10.0.0.5:8765`, `[fd00::1]:8765`) is added to the allowed
+    hosts. A DNS name in front of a remote server is not supported yet (no `--allowed-host`); recorded for N2c.
+  - No `--token` flag at all, and a test checks argparse rejects one: a token in argv is in every user's process list.
+  - uvicorn: `access_log=False` (it logs paths to stdout) and `log_config=None`, so its records go through our
+    stderr handler.
+  - A session id is not a credential: a request with another client's `Mcp-Session-Id` and no token gets 401.
+- **Tests:** `tests/test_http_e2e.py` runs the real app on a random port with a hand-written JSON-RPC client over
+  `http.client` (handshake, `tools/list`, a query with the provenance marker, audit entries), the front-door attacks
+  in front of the real SDK, every fourth non-contained SQL attack from the corpus over HTTP (DB digest unchanged), and
+  the startup refusals as real subprocesses (stdout must stay empty).
+- **Trap (new):** subprocess tests that build `env` from scratch drop `PYTHONPATH`, so in a mutation copy they quietly
+  test the real tree's installed package. Pass `PYTHONPATH` through.

@@ -1,4 +1,4 @@
-"""MCP adapter: exposes ``GuardedTools`` over stdio.
+"""MCP adapter: exposes ``GuardedTools`` over stdio or, opt-in, streamable HTTP.
 
 Compatible with both generations of the official ``mcp`` Python SDK (see ``sdk.py``).
 
@@ -6,6 +6,7 @@ stdout is reserved for JSON-RPC frames. Logging goes to stderr and the audit
 trail goes to audit.jsonl; there is no ``print`` anywhere in this package.
 """
 
+import argparse
 import logging
 import sys
 from typing import Annotated, Any
@@ -16,6 +17,8 @@ from sqlite_mcp_guard import __version__
 from sqlite_mcp_guard.audit import summarize_validation_error
 from sqlite_mcp_guard.changes import INCIDENT_STATUSES
 from sqlite_mcp_guard.config import Settings
+from sqlite_mcp_guard.http_guard import TOKEN_ENV, TOKEN_FILE_ENV, HttpConfigError, load_token
+from sqlite_mcp_guard.http_transport import DEFAULT_HOST, DEFAULT_PORT, serve
 from sqlite_mcp_guard.policy import PolicyError
 from sqlite_mcp_guard.sdk import (
     ClientVisibleError,
@@ -267,7 +270,25 @@ def _register_note(mcp: Server, tools: GuardedTools) -> None:
         return await tools.confirm_incident_note_with_user(approval_token=approval_token, ask=ask)
 
 
-def main() -> None:
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="sqlite-mcp-guard",
+        description="Guarded SQLite MCP server. The HTTP token comes from "
+        f"{TOKEN_ENV} or {TOKEN_FILE_ENV}, never from the command line.",
+    )
+    parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
+    parser.add_argument("--host", default=DEFAULT_HOST, help="HTTP bind address (default: loopback)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="HTTP port")
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="permit a non-loopback --host; also requires a token",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
     logging.basicConfig(
         stream=sys.stderr,
         level=logging.INFO,
@@ -290,7 +311,23 @@ def main() -> None:
         raise SystemExit(1) from None
 
     log.info("sqlite-mcp-guard %s serving %s (audit: %s)", __version__, settings.db_path, settings.audit_path)
-    build_server(tools).run("stdio")
+    if args.transport == "stdio":
+        build_server(tools).run("stdio")
+        return
+    try:
+        # Checked before anything listens: a bad bind or token config never serves a request.
+        token = load_token()
+        serve(
+            build_server(tools),
+            tools,
+            host=args.host,
+            port=args.port,
+            token=token,
+            allow_remote=args.allow_remote,
+        )
+    except HttpConfigError as exc:
+        log.error("refusing to start: %s", exc)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

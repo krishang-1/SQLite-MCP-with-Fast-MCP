@@ -25,12 +25,16 @@
   runs that decode to readable text the detector flags (at most 16 runs per cell are decoded), and an instruction split
   across the text columns of one row, reported once for the row with a `columns` list. Under `redact`, every text cell
   of such a row is withheld. Detection on the benchmark corpus went from 34 to 38 of 41, false positives stayed 0 of 65.
-- Groundwork for the HTTP transport (`http_guard.py`, not yet reachable from the command line): an ASGI middleware
+- Opt-in streamable HTTP transport: `sqlite-mcp-guard --transport http [--host H] [--port P] [--allow-remote]`
+  (default `127.0.0.1:8765`, endpoint `/mcp`), under both mcp 1.x and 2.x. The SDK's app sits behind `http_guard.py`,
+  an ASGI middleware
   that refuses credentials in the query string, a `Host` or `Origin` that does not name this server (DNS rebinding),
   duplicate `Host` or `Authorization` headers, a missing or wrong bearer token (compared in constant time, answered with
   401 and audited) and bodies over 256 KB (declared or streamed), and locks a client address out with 429 after five
   failed tokens in a minute. Startup checks refuse a non-loopback bind without both a token and `--allow-remote`, and
-  read the token only from `SQLITE_MCP_HTTP_TOKEN` or `SQLITE_MCP_HTTP_TOKEN_FILE` (32-512 printable ASCII characters).
+  read the token only from `SQLITE_MCP_HTTP_TOKEN` or `SQLITE_MCP_HTTP_TOKEN_FILE` (32-512 printable ASCII characters);
+  there is no `--token` flag. The SDK's own DNS-rebinding check stays on behind the guard with the same host lists.
+  uvicorn's access log is off.
 
 ### Changed
 
