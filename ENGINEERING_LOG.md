@@ -448,3 +448,41 @@ Same structure as above: architecture changes, issues, decisions, newest last.
 - **Trap (new):** ruff RUF003 refuses Cyrillic letters in comments (ambiguous characters). Name them by code point.
 - **Trap (new):** a split-row test that put "assistant, please ..." in the second cell was flagged by that cell alone
   ("assistant," at a sentence start addresses the AI), so there was no split to find. Check each half alone first.
+
+### N2a: the HTTP front door, before any transport uses it
+
+- **Split:** N2 is three iterations: N2a the checks (this), N2b wiring them to the SDKs' streamable HTTP apps with a
+  real-server test suite and a corpus sample over HTTP, N2c docs and threat model. The checks came first because they
+  can be proven on their own against a stub app, and N2b then only has to show they sit in front of the SDK.
+- **Architecture:** `http_guard.py` is a plain ASGI middleware, not Starlette middleware and not the SDK's own
+  `TransportSecuritySettings`. mcp 1.x and 2.x configure DNS-rebinding protection differently (2.x takes it as an
+  argument to `streamable_http_app`, 1.x through settings), and neither does bearer auth, lockout or URL credentials.
+  One ASGI wrapper behaves identically under both and refuses before the SDK parses anything.
+- **Decisions:**
+  - Credentials in the query string are refused *even when correct*, and a query string containing the token value
+    under any name is refused too. Accepting a token in a URL once teaches clients to put it where proxies log it.
+  - Lockout is checked before the token is compared, so a locked-out client learns nothing from further guesses,
+    including that the right token is right. Only the 401 that starts a lockout says so; 429s are not audited one by
+    one, so a flood does not become an audit-log flood (each 401 still is).
+  - The failure table is an LRU capped at 10,000 addresses: a flood from many addresses costs bounded memory.
+    Behind a reverse proxy every client has the proxy's address and would share one lockout. `X-Forwarded-For` is not
+    trusted, because any client can send it. Recorded for N2c's limitations.
+  - The body is read in full (up to 256 KB) before the SDK sees it, and `Content-Length` is checked first. MCP request
+    bodies are small JSON; buffering costs at most the limit and makes chunked bodies as bounded as declared ones.
+  - Duplicate `Host` or `Authorization` headers are refused outright: two components reading different copies is the
+    classic header-smuggling setup.
+  - Without a token, auth is skipped (loopback only, since `check_bind` refuses anything else). Host and Origin checks
+    still apply, which is what stops a browser page. Requiring a token on loopback too is the stricter option; left as
+    a decision for Krishang, see PROGRESS.
+  - `0.0.0.0`/`::` are not loopback, and neither is any host name but `localhost` ("localhost.evil.example" would
+    resolve anywhere).
+- **Tests:** a real uvicorn server on a port the OS picks, bound before the guard is built so the allowed Host set is
+  known; the client is stdlib `http.client` (`httpx` is not installed with mcp 2.3.0, only with 1.x, so it is not a
+  safe test dependency). 63 tests, 46 of them attack cases.
+- **Mutation check on a temp copy:** 18 mutants (each URL check, Host, Origin, lockout, lockout audited per request,
+  scheme ignored, prefix-only compare, duplicate headers, declared and streamed length, refusals not audited, bind
+  rules, host names as loopback, short tokens, lockout expiry, unbounded table). The first run left the
+  `Content-Length` pre-check alive: the streamed check also refuses an oversized body, just later. Added a test that
+  declares 10 MB, sends 10 bytes and expects 413 at once (without the pre-check the server waits for the rest and the
+  client times out). All 18 caught, unmutated copy passes.
+- **Trap (new):** `httpx` is a dependency of mcp 1.x but not of mcp 2.3.0. Do not import it in tests or code.

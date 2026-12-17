@@ -14,6 +14,13 @@ The first night's backlog (v0.2, M0-M10) is in git history.
 - [ ] **N2: Secure HTTP transport.** Streamable HTTP, loopback by default, `--allow-remote` + token for anything else,
   bearer auth (env var or file, constant-time), 401 audited and rate-limited, Origin/Host checks, body limit,
   no tokens in query strings, both SDKs or a clear startup error, real-server tests and corpus sample over HTTP.
+  - [x] N2a: front-door checks (`http_guard.py`): URL credentials, Host/Origin, duplicate headers, constant-time bearer
+    auth, 401 audited, per-address lockout (429), body limit; bind and token-loading startup checks. Real-server tests
+    against a stub app.
+  - [ ] N2b: `--transport http` wiring under mcp 1.x and 2.x (or a clear startup error), guard wrapped around the SDK's
+    streamable HTTP app, real-server end-to-end tests, corpus sample over HTTP.
+  - [ ] N2c: README (cmd.exe usage), ARCHITECTURE diagram, SECURITY rows and limitations (shared lockout behind a
+    reverse proxy, no TLS: put one in front for remote use).
 - [ ] **N3: Guard proxy mode.** `sqlite-mcp-guard proxy --policy proxy.toml -- <cmd...>`: tool allowlist, per-argument
   rules (length, regex, SQL via the validator), destructive tools need elicitation, rate limits and audit, output caps.
   Tests against a fake upstream server.

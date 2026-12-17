@@ -21,6 +21,7 @@ Layer = Literal[
     "approval",
     "user decision",
     "rate limit",
+    "http",  # the HTTP transport's front door: auth, Host/Origin, body size, URL credentials
     "state check",  # the target row is missing or already has the requested value
 ]
 
