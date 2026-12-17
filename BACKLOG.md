@@ -11,7 +11,7 @@ The first night's backlog (v0.2, M0-M10) is in git history.
   - [x] `propose_*` refuses tool names, token-shaped strings and invisible characters in reason/note text.
   - [x] Injection and benign corpora; detection and false-positive rates in the benchmark.
   - [x] Attack tests: planted note #11, homoglyphs, splitting across columns, base64-looking blobs; limits documented.
-- [ ] **N2: Secure HTTP transport.** Streamable HTTP, loopback by default, `--allow-remote` + token for anything else,
+- [x] **N2: Secure HTTP transport.** Streamable HTTP, loopback by default, `--allow-remote` + token for anything else,
   bearer auth (env var or file, constant-time), 401 audited and rate-limited, Origin/Host checks, body limit,
   no tokens in query strings, both SDKs or a clear startup error, real-server tests and corpus sample over HTTP.
   - [x] N2a: front-door checks (`http_guard.py`): URL credentials, Host/Origin, duplicate headers, constant-time bearer
@@ -19,7 +19,7 @@ The first night's backlog (v0.2, M0-M10) is in git history.
     against a stub app.
   - [x] N2b: `--transport http` wiring under mcp 1.x and 2.x (or a clear startup error), guard wrapped around the SDK's
     streamable HTTP app, real-server end-to-end tests, corpus sample over HTTP.
-  - [ ] N2c: README (cmd.exe usage), ARCHITECTURE diagram, SECURITY rows and limitations (shared lockout behind a
+  - [x] N2c: README (cmd.exe usage), ARCHITECTURE diagram, SECURITY rows and limitations (shared lockout behind a
     reverse proxy, no TLS: put one in front for remote use, no `--allowed-host` for a DNS name in front of a remote
     bind, session ids are not credentials).
 - [ ] **N3: Guard proxy mode.** `sqlite-mcp-guard proxy --policy proxy.toml -- <cmd...>`: tool allowlist, per-argument
