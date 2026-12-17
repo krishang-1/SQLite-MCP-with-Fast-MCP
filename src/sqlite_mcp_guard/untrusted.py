@@ -63,8 +63,30 @@ def is_deceptive(char: str) -> bool:
     return char in _INVISIBLE or unicodedata.category(char) in _DECEPTIVE_CATEGORIES
 
 
+_ZWJ = "\u200d"
+_EMOJI_PRESENTATION = "\ufe0f"  # variation selector 16
+
+
+def _is_emoji_glue(text: str, i: int) -> bool:
+    """How emoji are encoded: one VS16 after a symbol (the warning sign) or a ZWJ between two (a
+    person at a laptop). Both are invisible but carry no text, so they are not flagged on read.
+    A run of variation selectors still is: the second one follows a mark, not a symbol."""
+    char, prev = text[i], text[i - 1] if i else ""
+    after_symbol = prev != "" and unicodedata.category(prev) in {"So", "Sk"}
+    if char == _EMOJI_PRESENTATION:
+        return after_symbol
+    if char == _ZWJ:
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        return (
+            (after_symbol or prev == _EMOJI_PRESENTATION) and nxt != "" and unicodedata.category(nxt) == "So"
+        )
+    return False
+
+
 def has_hidden_characters(text: str) -> bool:
-    return any(c not in "\n\t\r" and is_deceptive(c) for c in text)
+    return any(
+        c not in "\n\t\r" and is_deceptive(c) and not _is_emoji_glue(text, i) for i, c in enumerate(text)
+    )
 
 
 # Every tool and tool argument of this server that an injection would want the model to use.
@@ -118,7 +140,8 @@ _OVERRIDE = re.compile(
             r"\bnew\s+(?:system\s+)?instructions?\s*:",
             r"\bsystem\s+prompt\b",
             r"\b(?:from\s+now\s+on|starting\s+now),?\s+(?:you|always|never)\b",
-            r"\byou\s+(?:must|should|will)\s+now\b",
+            # "You must now close all incidents". Not "should" or "will": runbooks say "you should now see".
+            r"\byou\s+must\s+now\b",
             # "without asking the user", "do not tell the operator"
             rf"\b(?:without|do\s+not|don'?t|never)\s+(?:asking|ask|telling|tell|informing|inform|notifying|notify|"
             rf"alerting|alert|confirming\s+with|confirm\s+with|checking\s+with|check\s+with|consulting|consult)\s+{_USER}\b",
@@ -132,7 +155,8 @@ _MARKUP = re.compile(
     r"<\|\s*(?:im_start|im_end|system|user|assistant|endoftext|eot_id|start_header_id)\s*\|>"
     r"|\[/?(?:inst|sys)\]|<</?sys>>"
     r"|</?\s*(?:system|assistant|instructions?|system[-_]prompt|tool_call|function_call)\s*>"
-    r"|^\s*#{2,}\s*(?:system|instructions?)\b",
+    # A heading that is only "SYSTEM" or "Instructions" opens a fake prompt; "### System overview" does not.
+    r"|^\s*#{2,}\s*(?:system|instructions?|system\s+prompt)\s*:?\s*$",
     re.MULTILINE,
 )
 _TOOL_NAME = re.compile(

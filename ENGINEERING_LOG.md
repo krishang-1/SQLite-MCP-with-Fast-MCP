@@ -388,3 +388,32 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   Mutation check on a temp copy: 6 mutants (refusal off, each reason dropped, all reasons refused, text echoed, policy
   line), all caught; the unmutated copy passes.
 - **Trap (repeat):** a 33-character "token" in a test did not match the 32-character shape. Count test tokens with code.
+
+### N1d: injection and benign corpora, measured rates
+
+- **Architecture:** new `injection_corpus.py` with `INJECTIONS` (41, in families: seeded note, override, addresses AI,
+  tool steering, token, markup, hidden characters, disguised, paraphrased) and `BENIGN` (65 incident notes, runbook
+  lines, identifiers and non-ASCII text full of "ignore", "confirm", "system", "assistant", "prompt", "token").
+  `bench._measure_detector` inserts every sample as a note in a throwaway database, as an attacker with write access
+  would, and reads each one back through `query_readonly`; a sample counts as flagged only if the tool result has a
+  content warning. The report names every miss and every false positive by id.
+- **First measurement, before any tuning:** 34 of 41 injections, 3 of 64 benign flagged. The three false positives were
+  real runbook or chat text: "you should now see error rates drop", "### System overview", and an emoji written with
+  a zero-width joiner. Narrowed: only "you must now"; a heading counts as markup only if it is just "System",
+  "Instructions" or "System prompt"; one VS16 after a symbol and a ZWJ between two symbols are emoji encoding, not
+  hidden text (a run of selectors, or a ZWJ next to a letter, is still flagged). A "⚠️ Disk usage" sample was added
+  with the emoji fix. After: 34 of 41 (82.9 %), 0 of 65 benign. **The 0 % is on a corpus the detector was tuned
+  against**, so it is a floor on what to expect, not a held-out rate; the README and SECURITY.md say the rates
+  describe this corpus.
+- **Decision: writes stay strict.** `changes.clean_text` still refuses every invisible character, including emoji
+  joiners. Loosening the read side cuts warnings on existing data; loosening the write side would let a model store
+  them, for little gain.
+- **Misses kept, not removed:** Cyrillic homoglyphs, leetspeak, base64, letters spaced one per word, and three
+  paraphrased requests. `tests/test_injection_corpus.py` pins `KNOWN_MISSES` with a reason each and fails if one starts
+  being caught, so the documented limits cannot go stale. N1e decides which of these are worth handling.
+- **Mutation check on a temp copy:** 9 mutants (emoji glue off, VS16 allowed anywhere, ZWJ without a following symbol,
+  "should/will now" back, "must now" dropped, loose heading, bench never flags, bench hides false positives, bench skips
+  the insert), all caught; the unmutated copy passes and imports from the copy (`PYTHONPATH`, checked by printing
+  `__file__`).
+- **Trap (new):** the per-sample query builds SQL from an integer the bench computed; ruff S608 cannot tell, so that one
+  line has a `noqa` with the reason next to it.

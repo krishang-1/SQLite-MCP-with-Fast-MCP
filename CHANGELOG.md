@@ -16,6 +16,16 @@
 - `propose_incident_status_update` and `propose_incident_note` refuse reason and note text that names a tool of this
   server or contains an approval-token-shaped string, so a model cannot plant an injection for a later session.
   Hidden characters were already refused.
+- The benchmark measures the detector: 41 injection and 65 benign samples (`injection_corpus.py`) are stored as notes
+  and read back through `query_readonly`. It reports the detection rate, the false-positive rate, every missed
+  injection and every flagged benign sample by id, and detection per injection family.
+
+### Changed
+
+- The detector no longer flags "you should now" / "you will now" (only "you must now"), Markdown headings such as
+  "### System overview" (only a heading that is just "System", "Instructions" or "System prompt"), or the invisible
+  characters that encode ordinary emoji (one VS16 after a symbol, a ZWJ between two symbols). All three were false
+  positives on the benign corpus. Writes still refuse every invisible character.
 
 ### Documentation
 

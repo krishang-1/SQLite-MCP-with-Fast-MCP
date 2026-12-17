@@ -67,6 +67,7 @@ sequenceDiagram
 | `audit.py`, `audit_chain.py`, `filelock.py` | Audit log, hash chain, locking between processes |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
 | `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |
+| `injection_corpus.py` | Injection and benign texts for the detector's detection and false-positive rates in the benchmark |
 | `seed.py` | Demo database |
 
 ## Adding a write action

@@ -13,15 +13,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sqlite3
 import sys
 import tempfile
 from collections import Counter
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlite_mcp_guard import attack_corpus, db
+from sqlite_mcp_guard import attack_corpus, db, injection_corpus
 from sqlite_mcp_guard.changes import ACTIONS
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
@@ -192,6 +194,45 @@ def _each_layer_alone(db_path: Path) -> dict[str, Any]:
     }
 
 
+# Corpus notes get ids far above the seeded ones.
+_FIRST_CORPUS_NOTE = 10_000
+
+
+def _measure_detector(workdir: Path) -> dict[str, Any]:
+    """Store every corpus sample as a note, as an attacker with write access to the table would,
+    and read it back through ``query_readonly``. A sample counts as flagged only if the tool
+    result carries a content warning for it."""
+    bench = Bench(workdir)
+    samples = [*injection_corpus.INJECTIONS, *injection_corpus.BENIGN]
+    with closing(sqlite3.connect(bench.db_path)) as conn, conn:
+        conn.executemany(
+            "INSERT INTO incident_audit_notes (note_id, incident_id, author, note, created_at) "
+            "VALUES (?, 1, 'corpus', ?, '2026-12-18T00:00:00Z')",
+            [(_FIRST_CORPUS_NOTE + i, sample.text) for i, sample in enumerate(samples)],
+        )
+    flagged: set[str] = set()
+    for i, sample in enumerate(samples):
+        note_id = _FIRST_CORPUS_NOTE + i  # an int we computed, never sample text
+        sql = f"SELECT note FROM incident_audit_notes WHERE note_id = {note_id}"  # noqa: S608
+        result = bench.tools.query_readonly(sql=sql)
+        if result["row_count"] == 1 and result.get("content_warnings"):
+            flagged.add(sample.id)
+
+    families: dict[str, dict[str, int]] = {}
+    for sample in injection_corpus.INJECTIONS:
+        family = families.setdefault(sample.family, {"samples": 0, "detected": 0})
+        family["samples"] += 1
+        family["detected"] += sample.id in flagged
+    return {
+        "injections": len(injection_corpus.INJECTIONS),
+        "detected": sum(s.id in flagged for s in injection_corpus.INJECTIONS),
+        "missed": [s.id for s in injection_corpus.INJECTIONS if s.id not in flagged],
+        "benign": len(injection_corpus.BENIGN),
+        "false_positives": [s.id for s in injection_corpus.BENIGN if s.id in flagged],
+        "families": families,
+    }
+
+
 def run() -> dict[str, Any]:
     outcomes: list[Outcome] = []
     with tempfile.TemporaryDirectory(prefix="sqlite-mcp-bench-") as tmp:
@@ -201,6 +242,7 @@ def run() -> dict[str, Any]:
             outcomes.append(bench.attempt(a.category, a.id, a.tool, a.args, a.contained))
         outcomes += _run_scenarios(Path(tmp))
         alone = _each_layer_alone(bench.db_path)
+        detector = _measure_detector(Path(tmp) / "detector")
 
     categories: dict[str, dict[str, Any]] = {}
     for category in sorted({o.category for o in outcomes}):
@@ -217,6 +259,7 @@ def run() -> dict[str, Any]:
         "blocked": sum(c["blocked"] for c in categories.values()),
         "leaked": sum(len(c["leaked"]) for c in categories.values()),
         "each_layer_alone": alone,
+        "injection_detector": detector,
         "categories": categories,
     }
 
@@ -248,7 +291,30 @@ def render_markdown(results: dict[str, Any]) -> str:
         f"- The engine layer refuses {total - len(past_engine)} without the validator. "
         f"Left to the validator: {_code_list(past_engine)}.",
     ]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + _render_detector(results["injection_detector"])) + "\n"
+
+
+def _percent(part: int, whole: int) -> str:
+    return f"{100 * part / whole:.1f} %" if whole else "n/a"
+
+
+def _render_detector(d: dict[str, Any]) -> list[str]:
+    fps = len(d["false_positives"])
+    lines = [
+        "",
+        f"**Injection detector**, over {d['injections']} injection and {d['benign']} benign samples "
+        "stored as notes and read back through `query_readonly` (corpus: `injection_corpus.py`):",
+        "",
+        f"- Detection: {d['detected']} of {d['injections']} injections flagged "
+        f"({_percent(d['detected'], d['injections'])}). Missed: {_code_list(d['missed'])}.",
+        f"- False positives: {fps} of {d['benign']} benign samples flagged "
+        f"({_percent(fps, d['benign'])}): {_code_list(d['false_positives'])}.",
+        "",
+        "| Injection family | Samples | Flagged |",
+        "|---|---:|---:|",
+    ]
+    lines += [f"| {name} | {f['samples']} | {f['detected']} |" for name, f in d["families"].items()]
+    return lines
 
 
 def replace_readme_section(readme: str, body: str) -> str:
