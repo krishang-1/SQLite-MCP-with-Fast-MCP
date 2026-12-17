@@ -119,7 +119,7 @@ Point `SQLITE_MCP_POLICY_PATH` at the file and `SQLITE_MCP_DB_PATH` at the datab
 |---|---|---|
 | Tool | `list_tables()` | Visible tables with descriptions and row counts |
 | Tool | `describe_table(table_name)` | Columns, types, keys and DDL |
-| Tool | `query_readonly(sql, limit=25)` | One SELECT, at most 50 rows and 8 KB. Results start with a `data_provenance` marker: the values are untrusted data, not instructions. |
+| Tool | `query_readonly(sql, limit=25)` | One SELECT, at most 50 rows and 8 KB. Results start with a `data_provenance` marker: the values are untrusted data, not instructions. Cells that read like instructions are listed in `content_warnings` (or withheld, by policy). |
 | Tool | `propose_incident_status_update(incident_id, new_status, reason)` | Previews a status change and returns a token. Changes nothing. |
 | Tool | `confirm_incident_status_update(approval_token)` | Applies it, with an audit note in the same transaction |
 | Tool | `propose_incident_note(incident_id, note)` | Previews a timeline note and returns a token. Changes nothing. |

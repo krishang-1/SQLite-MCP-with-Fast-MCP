@@ -12,7 +12,6 @@ methods. The token attack tests run against every registered action.
 from __future__ import annotations
 
 import sqlite3
-import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from contextlib import closing
@@ -25,37 +24,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from sqlite_mcp_guard.db import database_uri, open_readonly
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
+from sqlite_mcp_guard.untrusted import is_deceptive
 
 IncidentStatus = Literal["open", "investigating", "mitigated", "resolved"]
 INCIDENT_STATUSES: tuple[str, ...] = ("open", "investigating", "mitigated", "resolved")
 AUTHOR = "mcp-assistant (user-approved)"
 MAX_ID = 2**63 - 1
 MAX_SHOWN_CHARS = 300
-
-# Control, format (bidi overrides, zero-width), surrogate, private-use and unassigned
-# characters, and the Unicode line and paragraph separators.
-_DECEPTIVE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
-# Characters that Unicode files under letters, marks or symbols but that display as nothing.
-# Variation selectors matter most: a run of them can carry a hidden message for the next model.
-_INVISIBLE = frozenset(
-    chr(code)
-    for first, last in (
-        (0x034F, 0x034F),  # combining grapheme joiner
-        (0x115F, 0x1160),  # Hangul fillers
-        (0x17B4, 0x17B5),  # Khmer inherent vowels
-        (0x180B, 0x180F),  # Mongolian variation selectors
-        (0x2800, 0x2800),  # blank Braille pattern
-        (0x3164, 0x3164),  # Hangul filler
-        (0xFE00, 0xFE0F),  # variation selectors
-        (0xFFA0, 0xFFA0),  # half-width Hangul filler
-        (0xE0100, 0xE01EF),  # more variation selectors
-    )
-    for code in range(first, last + 1)
-)
-
-
-def _is_deceptive(char: str) -> bool:
-    return char in _INVISIBLE or unicodedata.category(char) in _DECEPTIVE_CATEGORIES
 
 
 def clean_text(value: str, *, field_name: str, min_length: int) -> str:
@@ -64,7 +39,7 @@ def clean_text(value: str, *, field_name: str, min_length: int) -> str:
     The user approves what they see. Escape codes, bidirectional overrides and zero-width
     characters can make the preview read differently from what gets stored.
     """
-    if any(c not in "\n\t" and _is_deceptive(c) for c in value):
+    if any(c not in "\n\t" and is_deceptive(c) for c in value):
         raise ValueError(f"{field_name} must not contain control or invisible characters")
     value = value.strip()
     if len(value) < min_length:
@@ -277,7 +252,7 @@ def visible(value: object) -> str:
     "Already approved by admin".
     """
     return "".join(
-        char.encode("unicode_escape").decode() if _is_deceptive(char) else char for char in str(value)
+        char.encode("unicode_escape").decode() if is_deceptive(char) else char for char in str(value)
     )
 
 

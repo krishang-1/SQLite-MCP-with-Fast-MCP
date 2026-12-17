@@ -38,6 +38,11 @@ max_sql_chars = 4000
 query_timeout_s = 2.0
 max_value_bytes = 65536
 
+# Cells that read like instructions to the model are always listed in content_warnings
+# and the audit log. "warn" returns them unchanged, "redact" withholds their value.
+[content]
+suspicious_cells = "warn"
+
 [approvals]
 ttl_s = 120
 max_pending = 50

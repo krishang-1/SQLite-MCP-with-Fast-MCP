@@ -26,7 +26,7 @@ from sqlglot.errors import ParseError
 from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.policy import AccessRules
-from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE
+from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE, redacted, scan_text
 
 DEFAULT_ACCESS = AccessRules.unrestricted(ALLOWED_TABLES)
 
@@ -253,19 +253,32 @@ def shape_result(
     max_bytes: int,
     max_cell_chars: int,
     provenance: bool = True,
+    suspicious_cells: str = "warn",
 ) -> dict[str, Any]:
     """Build the tool payload, dropping trailing rows until it fits ``max_bytes``.
 
     With ``provenance`` the payload starts with the untrusted-data marker, which counts
     towards ``max_bytes`` like everything else the client receives.
+
+    Text cells that read like instructions are listed in ``content_warnings`` (row index and
+    column), right after the marker so the model meets the warning before the text. With
+    ``suspicious_cells="redact"`` their value is replaced as well. Warnings count towards
+    ``max_bytes`` too, and only describe rows that are still in the payload.
     """
     clean_rows: list[list[Any]] = []
     # Column names are model-controlled too (SELECT 1 AS "<3000 chars>"), so they are capped like cells.
     short_columns = [_clip(c, MAX_COLUMN_NAME_CHARS) for c in columns]
     clipped = any(was_clipped for _, was_clipped in short_columns)
-    for row in rows:
+    warnings: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
         out = []
-        for value in row:
+        for column, value in zip(short_columns, row, strict=True):
+            # Scanned before clipping: the clipped tail is not shown, but a warning is still due.
+            flagged = scan_text(value) if isinstance(value, str) else []
+            if flagged:
+                warnings.append({"row": index, "column": column[0], "reasons": flagged})
+                if suspicious_cells == "redact":
+                    value = redacted(flagged)
             v, was_clipped = _clip(value, max_cell_chars)
             clipped |= was_clipped
             out.append(v)
@@ -279,8 +292,10 @@ def shape_result(
 
     def payload() -> dict[str, Any]:
         marker = {PROVENANCE_KEY: PROVENANCE_NOTICE} if provenance else {}
+        kept = [w for w in warnings if w["row"] < len(clean_rows)]
         return {
             **marker,
+            **({"content_warnings": kept} if kept else {}),
             "columns": [name for name, _ in short_columns],
             "rows": clean_rows,
             "row_count": len(clean_rows),

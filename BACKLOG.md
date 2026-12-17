@@ -7,7 +7,7 @@ The first night's backlog (v0.2, M0-M10) is in git history.
   Claude Desktop config locations (installer and Microsoft Store) in the README, baseline gate.
 - [ ] **N1: Untrusted-content handling (indirect prompt injection).**
   - [x] Provenance marker on query results and `incidents://`, plus a line in tool descriptions and `db://guardrails-policy`.
-  - [ ] Detector for instruction-like cells, `content_warnings` (row/column, reason), audited; policy `warn` (default) or `redact`.
+  - [x] Detector for instruction-like cells, `content_warnings` (row/column, reason), audited; policy `warn` (default) or `redact`.
   - [ ] `propose_*` refuses tool names, token-shaped strings and invisible characters in reason/note text.
   - [ ] Injection and benign corpora; detection and false-positive rates in the benchmark.
   - [ ] Attack tests: planted note #11, homoglyphs, splitting across columns, base64-looking blobs; limits documented.

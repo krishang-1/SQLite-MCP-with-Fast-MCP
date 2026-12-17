@@ -75,6 +75,16 @@ class Writes(_Model):
     elicitation: Literal["auto", "required", "off"] = "auto"
 
 
+class Content(_Model):
+    """What happens to returned cells that read like instructions to the model.
+
+    warn    the value is returned and listed in ``content_warnings`` (and the audit log)
+    redact  the value is replaced by a placeholder naming the reasons, and still listed
+    """
+
+    suspicious_cells: Literal["warn", "redact"] = "warn"
+
+
 def _default_tables() -> dict[str, TablePolicy]:
     return {
         "services": TablePolicy(
@@ -99,6 +109,7 @@ class Policy(_Model):
     limits: Limits = Field(default_factory=Limits)
     approvals: Approvals = Field(default_factory=Approvals)
     writes: Writes = Field(default_factory=Writes)
+    content: Content = Field(default_factory=Content)
     rate_limits: dict[str, RateLimit] = Field(default_factory=lambda: dict(DEFAULT_RATE_LIMITS))
 
     @model_validator(mode="after")

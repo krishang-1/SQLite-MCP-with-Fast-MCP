@@ -4,10 +4,12 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 2 commits, pushed; CI on last push: N0 commit passed, N1a commit pending (check next iteration)
-- Tests: 657 passed (mcp 2.3.0), 657 passed (mcp 1.30.0); attack cases: 571, leaked: 0
-- Injection detector: not built yet (N1b); query results and `incidents://` now carry a `data_provenance` marker (N1a)
-- Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1a (untrusted-data marker)
+- Branch: `overnight-2026-12-17`, 3 commits, pushed; CI on last push: N1a passed, N1b pending (check next iteration)
+- Tests: 714 passed (mcp 2.3.0), 714 passed (mcp 1.30.0); attack cases: 604, leaked: 0
+- Injection detector: built (N1b), `content_warnings` + audit + `warn`/`redact` policy. 27 injection and 18 benign
+  test strings, all classified correctly; this is a test list, not a measured rate. The rates come with the corpora (N1d).
+- Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1a (untrusted-data marker);
+  N1b (detector for instruction-like cells)
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -43,3 +45,19 @@ Mutation check on a temp copy: removing the marker from results, from the resour
 policy, or adding it after the byte cap each failed at least one test. Odd: ruff S608 false positive on the policy text,
 and `write_text` produced CRLF (both in the engineering log). Files: guardrails.py, server.py, tools.py, untrusted.py,
 tests, README, ARCHITECTURE, SECURITY, CHANGELOG.
+
+### Iteration 3: N1b detector for instruction-like cells (2026-12-18)
+
+CI for the N1a head passed (the N1a commit's own run was cancelled because the next push superseded it). New detector in
+`untrusted.py` (`scan_text`: hidden characters, addressing an AI, overriding instructions, tool names, token-shaped strings,
+chat markup, after NFKC/case folding and hidden-character removal). `shape_result` lists flagged cells in `content_warnings`
+right after the marker (inside the byte cap, only for rows kept); `incidents://` per section; both audit entries record them.
+Policy `[content] suspicious_cells = "warn" | "redact"`. The invisible-character test moved from `changes.py` to
+`untrusted.py`. 57 new tests, 33 of them attack cases. One false positive found while writing the benign list ("User approved
+the maintenance window") and fixed by narrowing the pattern. Gate: 714 passed under mcp 2.3.0 and 1.30.0, 604 attack cases,
+0 leaked, ruff/format/mypy/bench clean. Mutation check on a temp copy: 13 mutants (detector off, warnings dropped, redact
+ignored, warnings for dropped rows, both audit records, normalisation steps, hidden reason, token case check, consent
+pattern, scan after clip, write-side invisible check), all caught. Odd: my mutation script's ignore pattern `audit*` skipped
+`audit.py` in the copy, so the first run reported import errors as "caught"; fixed and rerun. Files: untrusted.py,
+guardrails.py, tools.py, policy.py, changes.py, test_untrusted.py, policy.example.toml, README, ARCHITECTURE, SECURITY,
+CHANGELOG, ENGINEERING_LOG.

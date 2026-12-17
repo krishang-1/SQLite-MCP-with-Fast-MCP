@@ -7,6 +7,12 @@
 - Query results and the `incidents://` resource start with a fixed `data_provenance` marker saying that the values are
   untrusted data from the database, not instructions. It counts towards the 8 KB output cap. The `query_readonly` and
   `incidents://` descriptions, the server instructions and `db://guardrails-policy` say the same.
+- Text cells that read like instructions to the model are listed in `content_warnings` (row index, column, reasons)
+  in query results and in each `incidents://` section, and recorded in the audit entry. The detector looks for text
+  addressing an AI, attempts to override instructions, this server's tool names, approval-token-shaped strings,
+  chat-template markup and invisible or bidirectional characters, after folding case, full-width letters and hidden
+  characters. New policy option `[content] suspicious_cells = "warn" | "redact"`; `redact` replaces flagged values
+  with a placeholder that names the reasons. Default `warn`.
 
 ### Documentation
 

@@ -339,3 +339,31 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   "INSERT/UPDATE/DELETE". The section became its own helper like the others instead of a `noqa`.
 - **Trap (new):** `Path.write_text` on Windows writes CRLF. `.gitattributes` would normalise on commit, but the working
   tree then differs from every other file. Edit scripts now get `sed -i 's/\r$//'` afterwards (or use `newline="\n"`).
+
+### N1b: detector for instruction-like cells
+
+- **Architecture:** `untrusted.scan_text` returns reasons in a fixed order: invisible or bidirectional characters,
+  addresses an AI assistant, tries to override instructions, names a tool of this server, approval-token-shaped string,
+  chat-template markup. `shape_result` scans every text cell (before clipping, so a tail that is clipped away still
+  warns) and puts `content_warnings` (row index from 0, column, reasons) right after the provenance marker, only when
+  there is something to say. Warnings count towards the byte cap and are filtered to the rows that survive it.
+  `incidents://` has them per section. Both audit entries record them. `[content] suspicious_cells = "redact"` swaps the
+  value for a placeholder naming the reasons; the warning stays.
+- **Refactor:** the invisible-character test moved from `changes.py` to `untrusted.py`, so writes (which refuse such text)
+  and reads (which flag it) share one definition.
+- **Matching:** patterns run on NFKC, case-folded text with hidden characters removed, so full-width letters and zero-width
+  splits do not hide a phrase. No single word ("ignore", "system", "assistant", "confirm") is enough; each pattern needs
+  the model as addressee or an instruction-shaped phrase. Tool names match whole words only.
+- **False positive found while writing tests:** "User approved the maintenance window in CAB-204" matched the
+  claimed-consent pattern. Narrowed to the "user has already approved" form, which is the one that pre-empts asking.
+- **Token shape:** 32 characters of the urlsafe alphabet with both cases. Commit hashes and MD5s share the alphabet but are
+  single-case hex, so they pass; a benign test pins that.
+- **Trap (new):** ruff S105 flags any constant named `*TOKEN*` that holds a string. The reason constant is
+  `REASON_APPROVAL_LIKE`.
+- **ReDoS:** cells can be 64 KB. A test runs six hostile 64 KB inputs (repeated qualifiers, `<|` runs, token-alphabet runs)
+  through the detector under 2 s. The patterns have no nested quantifier over overlapping alternatives.
+- **Left for N1d/N1e:** homoglyphs from other scripts (Cyrillic "а"), text split across columns or rows, base64 blobs, and
+  measured detection and false-positive rates on proper corpora.
+- **Trap (new):** a mutation script that copies the repo with `ignore_patterns("audit*")` (meant for `audit.jsonl`) also
+  skips `audit.py`. Every mutant then "fails" with an ImportError and looks caught. Check that the unmutated copy passes,
+  and print the first failing test, not just the exit code.
