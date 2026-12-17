@@ -289,3 +289,13 @@ The 2 s budget already stops the expensive cases.
 
 Refused calls keep writing to the audit log, and the SDK drops malformed messages without a trace. Both are in `SECURITY.md`.
 Hiding refusals would be worse than a large log.
+
+## Follow-up session (2026-12-17)
+
+- **Re-verified the overnight state:** 650 passed in each environment (mcp 2.3.0 and 1.30.0), 567 attack cases with 0 leaked.
+  ruff, ruff format and mypy strict were clean, `bench --check` passed, and `redteam` reported 143 calls with 0 leaked.
+  `main` had not moved, and the overnight branch matched `origin`.
+- **Three attack counts:** the README now explains why it shows three different numbers. The test suite reports 567 cases.
+  The benchmark has 156 attacks: 143 single calls plus 13 multi-step scenarios. `redteam` replays only those 143 single calls.
+- **Commit email:** the existing history is kept as is. Krishang decided not to rewrite pushed history. New commits in this
+  repo use the GitHub noreply address, set in the repo's local git config only.
