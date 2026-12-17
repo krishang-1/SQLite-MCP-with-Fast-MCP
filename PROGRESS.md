@@ -4,8 +4,8 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 12 commits, pushed; CI on last push: N1e head passed, N2a pending (check next iteration)
-- Tests: 985 passed (mcp 2.3.0), 985 passed (mcp 1.30.0); attack cases: 739, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 14 commits, pushed; CI on last push: N2a head passed, N2b pending (check next iteration)
+- Tests: 1002 passed (mcp 2.3.0), 1002 passed (mcp 1.30.0); attack cases: 752, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
@@ -13,7 +13,8 @@ The first night's progress file (v0.2) is in git history.
 - Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1 complete: N1a (untrusted-data
   marker), N1b (detector, `content_warnings`, warn/redact), N1c (writes refuse tool names and token-shaped strings),
   N1d (corpora and measured rates), N1e (homoglyphs, leetspeak/spaced letters, base64, split across columns);
-  N2a (HTTP front-door checks in `http_guard.py`, not yet reachable from the command line; N2b wires it in)
+  N2a (HTTP front-door checks in `http_guard.py`); N2b (`--transport http` under both SDKs, guard in front of the SDK
+  app, end-to-end tests). Remaining for N2: N2c docs (README usage, ARCHITECTURE, SECURITY threat model)
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. (2) One open point logged for the final review: a refused propose call's arguments are
   audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file).
@@ -122,3 +123,18 @@ ruff/format/mypy/bench clean. Mutation check on a temp copy: 18 mutants; the `Co
 first run, a trickled-body test was added, then all caught. SECURITY and README usage are left for N2c, when the
 transport is reachable. Files: http_guard.py, errors.py, test_http_guard.py, pyproject.toml (S104 allowed in tests),
 README (attack count), CHANGELOG, ENGINEERING_LOG, BACKLOG.
+
+### Iteration 8: N2b HTTP transport wiring (2026-12-18)
+
+CI for the N2a head passed (the N2a commit's own run was cancelled by the next push). New `http_transport.py`
+(`allowed_hosts`, `build_app`, `serve`) and `sdk.streamable_http_app` (2.x: argument, 1.x: `server.settings`); `server.main`
+gets `--transport stdio|http`, `--host`, `--port`, `--allow-remote` (no `--token`), and turns `HttpConfigError` into a
+clean exit 1. The SDK's DNS-rebinding check stays on behind the guard with the same lists. New `tests/test_http_e2e.py`
+(17 tests, 13 attack cases): hand-written JSON-RPC over `http.client` against the real SDK app (handshake, tools/list,
+query with provenance marker, audit), front-door attacks, a stolen session id without a token, every fourth non-contained
+SQL attack over HTTP with DB digest unchanged, startup refusals as subprocesses. Gate: 1002 passed under mcp 2.3.0 and
+1.30.0, 752 attack cases, 0 leaked, ruff/format/mypy/bench clean. Mutation check on a temp copy: 8 mutants; the first run
+left "config error uncaught" (still exits 1, with a traceback) and "SDK rebinding off" (hidden behind the guard) alive;
+added a no-traceback assertion and a test on the bare SDK app, then all 8 caught. Odd: subprocess tests that rebuild `env`
+dropped `PYTHONPATH`, so a mutation copy would have tested the real tree; fixed. README usage and SECURITY left for N2c.
+Files: http_transport.py, sdk.py, server.py, test_http_e2e.py, README (attack count), CHANGELOG, ENGINEERING_LOG.
