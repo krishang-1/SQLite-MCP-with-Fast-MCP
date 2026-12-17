@@ -6,14 +6,39 @@ Everything else is audited as ``error`` and the model only sees a generic
 message, so stack traces and file paths never leak into the context window.
 """
 
+from typing import Literal
 
-class GuardrailViolation(Exception):
-    """A request was refused by policy."""
+from sqlite_mcp_guard.sdk import ClientVisibleError
+
+Layer = Literal[
+    "arguments",  # strict pydantic validation
+    "AST validator",
+    "engine authorizer",
+    "engine",  # read-only connection, single-statement rule, other SQLite errors
+    "time budget",
+    "size limit",
+    "output caps",
+    "approval",
+    "user decision",
+    "rate limit",
+    "state check",  # the target row is missing or already has the requested value
+]
+
+
+class GuardrailViolation(ClientVisibleError):
+    """A request was refused by policy. ``layer`` names the defence that refused it."""
+
+    def __init__(self, message: str, *, layer: Layer) -> None:
+        super().__init__(message)
+        self.layer: Layer = layer
 
 
 class ApprovalError(GuardrailViolation):
     """An approval token was missing, malformed, expired, reused or stale."""
 
+    def __init__(self, message: str) -> None:
+        super().__init__(message, layer="approval")
 
-class ToolExecutionError(Exception):
+
+class ToolExecutionError(ClientVisibleError):
     """Unexpected internal failure, reported to the model without details."""

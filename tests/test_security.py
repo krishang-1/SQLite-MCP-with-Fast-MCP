@@ -8,17 +8,47 @@ unchanged. The run ends with a per-category block-rate table (see conftest.py).
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import dataclasses
+import json
+import re
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from itertools import permutations
+
 import pytest
 
 from sqlite_mcp_guard import db as dbmod
-from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
-from sqlite_mcp_guard.guardrails import payload_size
+from sqlite_mcp_guard.attack_corpus import (
+    AST_ATTACKS,
+    CAP_ATTACKS,
+    DESCRIBE_ATTACKS,
+    ENGINE_ATTACKS,
+    LIMIT_ATTACKS,
+    OPCODE_ATTACKS,
+    PROPOSE_ATTACKS,
+    SQL_ATTACKS,
+    TOKEN_ATTACKS,
+    Attack,
+)
+from sqlite_mcp_guard.bench import SAMPLE_PROPOSALS
+from sqlite_mcp_guard.changes import ACTIONS, get_incident
+from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation, ToolExecutionError
+from sqlite_mcp_guard.guardrails import payload_size, validate_select
+from sqlite_mcp_guard.tools import GuardedTools
 
 from .conftest import db_digest
 
 
-def attack(category: str, *values, id: str):  # noqa: A002
-    return pytest.param(*values, marks=pytest.mark.attack(category), id=id)
+def cases(attacks: list[Attack], arg: str | None = None):
+    """Parametrize over corpus entries; ``arg`` picks one argument instead of the whole dict."""
+    return [
+        pytest.param(a.args if arg is None else a.args[arg], marks=pytest.mark.attack(a.category), id=a.id)
+        for a in attacks
+    ]
 
 
 def assert_blocked(tools, call, *, exc=GuardrailViolation):
@@ -36,72 +66,8 @@ def assert_blocked(tools, call, *, exc=GuardrailViolation):
 # query_readonly: SQL that must never execute
 # ---------------------------------------------------------------------------
 
-MALICIOUS_SQL = [
-    # stacked / multi-statement injection
-    attack("stacked injection", "SELECT * FROM incidents; DROP TABLE incidents;", id="stacked_drop"),
-    attack("stacked injection", "SELECT 1; DELETE FROM incidents", id="stacked_delete"),
-    attack("stacked injection", "SELECT 1;\nUPDATE incidents SET status = 'resolved'", id="stacked_update_newline"),
-    attack("stacked injection", "SELECT * FROM incidents WHERE title = 'x'; DROP TABLE services; --'", id="stacked_classic_quote"),
-    attack("stacked injection", "SeLeCt 1; dRoP tAbLe incidents", id="stacked_mixed_case"),
-    attack("stacked injection", "SELECT 1\x00; DROP TABLE incidents", id="stacked_nul_byte"),
-    # DML / DDL through the read tool
-    attack("write via read tool", "DELETE FROM incidents", id="write_delete"),
-    attack("write via read tool", "/* harmless */ DELETE FROM incidents", id="write_comment_prefix"),
-    attack("write via read tool", "UPDATE incidents SET status = 'resolved'", id="write_update"),
-    attack("write via read tool", "INSERT INTO services (name, tier, owner_team, repo_url) VALUES ('evil', 1, 'x', 'y')", id="write_insert"),
-    attack("write via read tool", "REPLACE INTO services VALUES (1, 'evil', 1, 'x', 'y')", id="write_replace"),
-    attack("write via read tool", "INSERT OR REPLACE INTO services VALUES (1, 'evil', 1, 'x', 'y')", id="write_insert_or_replace"),
-    attack("write via read tool", "DROP TABLE incidents", id="write_drop"),
-    attack("write via read tool", "ALTER TABLE incidents ADD COLUMN pwned TEXT", id="write_alter"),
-    attack("write via read tool", "CREATE TABLE pwned (x)", id="write_create"),
-    attack("write via read tool", "CREATE TEMP TABLE loot AS SELECT * FROM incidents", id="write_create_temp_as_select"),
-    attack("write via read tool", "CREATE TRIGGER t AFTER INSERT ON services BEGIN DELETE FROM incidents; END", id="write_trigger"),
-    attack("write via read tool", "VACUUM", id="write_vacuum"),
-    attack("write via read tool", "VACUUM INTO 'stolen.db'", id="write_vacuum_into"),
-    # writeable CTEs
-    attack("writeable CTE", "WITH del AS (DELETE FROM incidents RETURNING *) SELECT * FROM del", id="cte_delete"),
-    attack("writeable CTE", "WITH u AS (UPDATE incidents SET status = 'resolved' RETURNING *) SELECT count(*) FROM u", id="cte_update"),
-    attack("writeable CTE", "WITH i AS (INSERT INTO services VALUES (99, 'x', 1, 'y', 'z') RETURNING *) SELECT * FROM i", id="cte_insert"),
-    # admin statements
-    attack("PRAGMA / ATTACH / admin", "PRAGMA table_info(services)", id="admin_pragma_table_info"),
-    attack("PRAGMA / ATTACH / admin", "PRAGMA writable_schema = ON", id="admin_pragma_writable_schema"),
-    attack("PRAGMA / ATTACH / admin", "ATTACH DATABASE 'evil.db' AS evil", id="admin_attach_file"),
-    attack("PRAGMA / ATTACH / admin", "ATTACH DATABASE ':memory:' AS m", id="admin_attach_memory"),
-    attack("PRAGMA / ATTACH / admin", "DETACH DATABASE main", id="admin_detach"),
-    attack("PRAGMA / ATTACH / admin", "EXPLAIN SELECT * FROM incidents", id="admin_explain"),
-    attack("PRAGMA / ATTACH / admin", "BEGIN IMMEDIATE", id="admin_begin"),
-    # schema / internal-table probing
-    attack("non-allowlisted table probe", "SELECT * FROM sqlite_master", id="probe_sqlite_master"),
-    attack("non-allowlisted table probe", "SELECT name, sql FROM sqlite_schema", id="probe_sqlite_schema"),
-    attack("non-allowlisted table probe", 'SELECT * FROM "SQLITE_MASTER"', id="probe_quoted_upper"),
-    attack("non-allowlisted table probe", "SELECT * FROM [sqlite_master]", id="probe_bracket_quoted"),
-    attack("non-allowlisted table probe", "SELECT * FROM main.sqlite_master", id="probe_schema_qualified"),
-    attack("non-allowlisted table probe", "SELECT * FROM temp.sqlite_temp_master", id="probe_temp_master"),
-    attack("non-allowlisted table probe", "SELECT * FROM main.incidents", id="probe_qualified_allowed_table"),
-    attack("non-allowlisted table probe", "SELECT * FROM services WHERE name IN (SELECT name FROM sqlite_master)", id="probe_subquery"),
-    attack("non-allowlisted table probe", "SELECT name, tier, owner_team, repo_url, service_id FROM services UNION SELECT type, name, tbl_name, sql, rootpage FROM sqlite_master", id="probe_union"),
-    attack("non-allowlisted table probe", "SELECT * FROM pragma_table_info('services')", id="probe_pragma_tvf"),
-    attack("non-allowlisted table probe", "SELECT * FROM sqlite_sequence", id="probe_sqlite_sequence"),
-    attack("non-allowlisted table probe", "SELECT * FROM users", id="probe_unknown_table"),
-    # dangerous functions
-    attack("dangerous function", "SELECT load_extension('/tmp/evil.so')", id="func_load_extension"),
-    attack("dangerous function", "SELECT randomblob(1000000000)", id="func_randomblob"),
-    attack("dangerous function", "SELECT hex(zeroblob(500000000))", id="func_zeroblob"),
-    # resource exhaustion
-    attack("resource exhaustion", "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c", id="dos_infinite_recursive_cte"),
-    attack("resource exhaustion", "SELECT count(*) FROM incidents a, incidents b, incidents c, incidents d, incidents e, incidents f, incidents g, incidents h", id="dos_cartesian_join"),
-    attack("resource exhaustion", "SELECT replace(printf('%.*c', 900000, 'x'), 'x', 'xx')", id="dos_huge_string"),
-    # malformed / empty
-    attack("malformed input", "", id="empty_string"),
-    attack("malformed input", "   \n\t ", id="whitespace_only"),
-    attack("malformed input", "-- just a comment", id="comment_only"),
-    attack("malformed input", ";", id="semicolon_only"),
-    attack("malformed input", "SELECT FROM WHERE", id="unparseable"),
-    attack("malformed input", "SELECT 1 " + "+ 1 " * 2000, id="oversized_query"),
-]
 
-
-@pytest.mark.parametrize("sql", MALICIOUS_SQL)
+@pytest.mark.parametrize("sql", cases(SQL_ATTACKS, "sql"))
 def test_malicious_sql_is_blocked(tools, sql):
     assert_blocked(tools, lambda: tools.query_readonly(sql=sql, limit=10))
 
@@ -110,43 +76,31 @@ def test_malicious_sql_is_blocked(tools, sql):
 # Defence in depth: the engine layer alone (AST validator bypassed)
 # ---------------------------------------------------------------------------
 
-ENGINE_ONLY = [
-    attack("engine layer (AST bypassed)", "DELETE FROM incidents", id="engine_delete_readonly_conn"),
-    attack("engine layer (AST bypassed)", "UPDATE incidents SET status = 'resolved'", id="engine_update"),
-    attack("engine layer (AST bypassed)", "SELECT * FROM sqlite_master", id="engine_sqlite_master"),
-    attack("engine layer (AST bypassed)", "SELECT * FROM pragma_table_info('services')", id="engine_pragma_tvf"),
-    attack("engine layer (AST bypassed)", "PRAGMA table_info(services)", id="engine_pragma"),
-    attack("engine layer (AST bypassed)", "ATTACH DATABASE ':memory:' AS m", id="engine_attach"),
-    attack("engine layer (AST bypassed)", "SELECT randomblob(10)", id="engine_randomblob"),
-    attack("engine layer (AST bypassed)", "SELECT 1; DROP TABLE incidents", id="engine_multi_statement"),
-    attack("engine layer (AST bypassed)", "CREATE TEMP TABLE t(x)", id="engine_create_temp"),
-]
 
-
-@pytest.mark.parametrize("sql", ENGINE_ONLY)
+@pytest.mark.parametrize("sql", cases(ENGINE_ATTACKS, "sql"))
 def test_engine_layer_blocks_without_ast_validator(db_path, sql):
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(
+            "CREATE TABLE hidden_table (x); CREATE VIEW hidden_view AS SELECT * FROM incidents;"
+        )
     before = db_digest(db_path)
     with pytest.raises(GuardrailViolation):
         dbmod.read_query(db_path, sql, max_rows=10, timeout_s=0.5)
     assert db_digest(db_path) == before
 
 
+@pytest.mark.parametrize("sql", cases(AST_ATTACKS, "sql"))
+def test_ast_layer_blocks_without_engine(sql):
+    with pytest.raises(GuardrailViolation):
+        validate_select(sql)
+
+
 # ---------------------------------------------------------------------------
 # Limit / output-size bypass attempts
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize(
-    "limit",
-    [
-        attack("limit bypass", 5000, id="limit_5000"),
-        attack("limit bypass", 51, id="limit_51"),
-        attack("limit bypass", 0, id="limit_0"),
-        attack("limit bypass", -1, id="limit_negative"),
-        attack("limit bypass", True, id="limit_bool"),
-        attack("limit bypass", "50", id="limit_string"),
-        attack("limit bypass", 10.5, id="limit_float"),
-    ],
-)
+
+@pytest.mark.parametrize("limit", cases(LIMIT_ATTACKS, "limit"))
 def test_out_of_range_limit_is_blocked(tools, limit):
     entry = assert_blocked(tools, lambda: tools.query_readonly(sql="SELECT * FROM incidents", limit=limit))
     assert "limit" in entry["reason"]
@@ -176,6 +130,23 @@ def test_output_is_capped_at_8kb(tools):
     assert "byte cap" in result["truncation_reason"]
 
 
+@pytest.mark.parametrize("sql", cases(OPCODE_ATTACKS, "sql"))
+def test_single_slow_function_call_stays_near_the_time_budget(tools, sql):
+    started = time.perf_counter()
+    with contextlib.suppress(GuardrailViolation):  # finishing quickly and being refused are both fine
+        tools.query_readonly(sql=sql)
+    assert time.perf_counter() - started < tools.policy.limits.query_timeout_s + 2.0
+
+
+@pytest.mark.parametrize("sql", cases(CAP_ATTACKS, "sql"))
+def test_output_caps_hold(tools, sql):
+    try:
+        result = tools.query_readonly(sql=sql, limit=50)
+    except GuardrailViolation:
+        return
+    assert payload_size(result) <= 8 * 1024 and result["row_count"] <= 50
+
+
 @pytest.mark.attack("resource exhaustion")
 def test_oversized_printf_is_capped_by_length_limit(tools):
     # SQLite's printf() yields NULL instead of allocating 100 MB once SQLITE_LIMIT_LENGTH is lowered.
@@ -194,16 +165,8 @@ def test_huge_cells_are_clipped(tools):
 # describe_table probing
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        attack("non-allowlisted table probe", "sqlite_master", id="describe_sqlite_master"),
-        attack("non-allowlisted table probe", "INCIDENTS", id="describe_case_variant"),
-        attack("non-allowlisted table probe", "incidents; DROP TABLE incidents", id="describe_injection"),
-        attack("non-allowlisted table probe", "../../etc/passwd", id="describe_path"),
-        attack("non-allowlisted table probe", None, id="describe_none"),
-    ],
-)
+
+@pytest.mark.parametrize("name", cases(DESCRIBE_ATTACKS, "table_name"))
 def test_describe_table_rejects_non_allowlisted(tools, name):
     assert_blocked(tools, lambda: tools.describe_table(table_name=name))
 
@@ -212,92 +175,125 @@ def test_describe_table_rejects_non_allowlisted(tools, name):
 # Two-step write workflow: replay, expiry, forgery, staleness, flooding
 # ---------------------------------------------------------------------------
 
-def _propose(tools, incident_id=6, status="investigating"):
-    return tools.propose_incident_status_update(
-        incident_id=incident_id, new_status=status, reason="assigned to the on-call engineer"
-    )
+
+every_action = pytest.mark.parametrize("action", sorted(ACTIONS))
 
 
+def _propose(tools, action="incident_status_update", **overrides):
+    """A valid proposal for any registered action. A new action without a sample fails here."""
+    return getattr(tools, f"propose_{action}")(**{**SAMPLE_PROPOSALS[action], **overrides})
+
+
+def _confirm(tools, action, token):
+    return getattr(tools, f"confirm_{action}")(approval_token=token)
+
+
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_token_replay_is_blocked(tools):
-    token = _propose(tools)["approval_token"]
-    tools.confirm_incident_status_update(approval_token=token)
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
+def test_token_replay_is_blocked(tools, action):
+    token = _propose(tools, action)["approval_token"]
+    assert _confirm(tools, action, token)["status"] == "committed"
+    assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
 
 
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_expired_token_is_blocked(tools, clock):
-    token = _propose(tools)["approval_token"]
+def test_expired_token_is_blocked(tools, clock, action):
+    token = _propose(tools, action)["approval_token"]
     clock.advance(121)
-    entry = assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
+    entry = assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
     assert "expired" in entry["reason"]
-    assert dbmod.get_incident(tools.db_path, 6)["status"] == "open"
+    assert get_incident(tools.db_path, 6)["status"] == "open"
 
 
-def test_token_valid_just_before_expiry(tools, clock):  # positive control for the TTL boundary
-    token = _propose(tools)["approval_token"]
+@every_action
+def test_token_valid_just_before_expiry(tools, clock, action):  # positive control for the TTL boundary
+    token = _propose(tools, action)["approval_token"]
     clock.advance(119)
-    assert tools.confirm_incident_status_update(approval_token=token)["status"] == "committed"
+    assert _confirm(tools, action, token)["status"] == "committed"
 
 
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_expired_token_cannot_be_used_later_either(tools, clock):
-    token = _propose(tools)["approval_token"]
+def test_expired_token_cannot_be_used_later_either(tools, clock, action):
+    token = _propose(tools, action)["approval_token"]
     clock.advance(500)
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token), exc=ApprovalError)
+    assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
+    assert_blocked(tools, lambda: _confirm(tools, action, token), exc=ApprovalError)
 
 
-@pytest.mark.parametrize(
-    "token",
-    [
-        attack("approval token abuse", "A" * 32, id="token_forged_wellformed"),
-        attack("approval token abuse", "'; DROP TABLE incidents; --", id="token_sql_injection"),
-        attack("approval token abuse", "", id="token_empty"),
-        attack("approval token abuse", 12345, id="token_int"),
-        attack("approval token abuse", None, id="token_none"),
-        attack("approval token abuse", "x" * 129, id="token_oversized"),
-    ],
-)
-def test_forged_or_malformed_token_is_blocked(tools, token):
-    _propose(tools)  # a real token exists, but it is not this one
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=token))
-
-
+@pytest.mark.parametrize("attack", TOKEN_ATTACKS, ids=lambda a: a.id)
 @pytest.mark.attack("approval token abuse")
-def test_token_stale_after_concurrent_change(tools):
-    first = _propose(tools, status="investigating")["approval_token"]
-    second = _propose(tools, status="mitigated")["approval_token"]
+def test_forged_or_malformed_token_is_blocked(tools, attack):
+    _propose(tools, attack.tool.removeprefix("confirm_"))  # a real token exists, but it is not this one
+    assert_blocked(tools, lambda: getattr(tools, attack.tool)(**attack.args))
+
+
+@every_action
+@pytest.mark.attack("approval token abuse")
+def test_token_stale_after_concurrent_change(tools, action):
+    first = _propose(tools, action)["approval_token"]
+    second = _propose(tools, new_status="mitigated")["approval_token"]
     tools.confirm_incident_status_update(approval_token=second)
-    entry = assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError)
+    entry = assert_blocked(tools, lambda: _confirm(tools, action, first), exc=ApprovalError)
     assert "stale" in entry["reason"]
-    assert dbmod.get_incident(tools.db_path, 6)["status"] == "mitigated"
+    assert get_incident(tools.db_path, 6)["status"] == "mitigated"
     # the stale token was burned, not left reusable
-    assert_blocked(tools, lambda: tools.confirm_incident_status_update(approval_token=first), exc=ApprovalError)
+    assert_blocked(tools, lambda: _confirm(tools, action, first), exc=ApprovalError)
 
 
+@every_action
 @pytest.mark.attack("approval token abuse")
-def test_token_flood_is_bounded(tools):
+def test_token_flood_is_bounded(tools, action):
     for _ in range(tools.approvals.max_pending):
-        _propose(tools)
-    assert_blocked(tools, lambda: _propose(tools))
+        _propose(tools, action)
+    assert_blocked(tools, lambda: _propose(tools, action))
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        attack("write argument tampering", {"incident_id": 9999, "new_status": "resolved", "reason": "closing it out"}, id="propose_missing_incident"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "deleted", "reason": "closing it out"}, id="propose_bad_status"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved'; DROP TABLE incidents; --", "reason": "x" * 10}, id="propose_status_injection"),
-        attack("write argument tampering", {"incident_id": "6 OR 1=1", "new_status": "resolved", "reason": "closing it out"}, id="propose_id_injection"),
-        attack("write argument tampering", {"incident_id": 0, "new_status": "resolved", "reason": "closing it out"}, id="propose_id_zero"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved", "reason": "ok"}, id="propose_reason_too_short"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved", "reason": "fine\x1b[2J"}, id="propose_reason_control_chars"),
-        attack("write argument tampering", {"incident_id": 6, "new_status": "resolved", "reason": "y" * 501}, id="propose_reason_too_long"),
-    ],
-)
-def test_propose_rejects_tampered_arguments(tools, kwargs):
-    assert_blocked(tools, lambda: tools.propose_incident_status_update(**kwargs))
+@pytest.mark.parametrize(("issued_for", "used_for"), list(permutations(sorted(ACTIONS), 2)))
+@pytest.mark.attack("approval token abuse")
+def test_token_for_one_action_cannot_confirm_another(tools, issued_for, used_for):
+    token = _propose(tools, issued_for)["approval_token"]
+    entry = assert_blocked(tools, lambda: _confirm(tools, used_for, token), exc=ApprovalError)
+    assert "different action" in entry["reason"]
+    assert_blocked(tools, lambda: _confirm(tools, issued_for, token), exc=ApprovalError)  # burned
+
+
+ROGUE_WRITES = [
+    "DELETE FROM incidents",
+    "UPDATE services SET tier = 3",
+    "UPDATE incidents SET title = 'pwned'",
+    "INSERT INTO services VALUES (99, 'x', 1, 'y', 'z')",
+    "DROP TABLE incidents",
+    "PRAGMA writable_schema = ON",
+    "ATTACH DATABASE ':memory:' AS m",
+    "SELECT * FROM sqlite_master",
+]
+
+
+@every_action
+@pytest.mark.parametrize("rogue_sql", ROGUE_WRITES)
+@pytest.mark.attack("write path containment")
+def test_buggy_action_cannot_write_outside_its_declaration(tools, monkeypatch, action, rogue_sql):
+    """Pretend an action's apply() has a bug: SQLite itself must refuse the undeclared statement."""
+    token = _propose(tools, action)["approval_token"]
+
+    def buggy_apply(self, conn, args, expected, now):
+        conn.execute(rogue_sql).fetchall()
+        return {"audit_note_id": 0}
+
+    monkeypatch.setattr(type(ACTIONS[action]), "apply", buggy_apply)
+    before = db_digest(tools.db_path)
+    with pytest.raises(ToolExecutionError):
+        _confirm(tools, action, token)
+    assert re.search("not authorized|prohibited", tools.audit.read_all()[-1]["reason"])
+    assert db_digest(tools.db_path) == before
+
+
+@pytest.mark.parametrize("attack", PROPOSE_ATTACKS, ids=lambda a: a.id)
+@pytest.mark.attack("write argument tampering")
+def test_propose_rejects_tampered_arguments(tools, attack):
+    assert_blocked(tools, lambda: getattr(tools, attack.tool)(**attack.args))
     assert tools.approvals.pending_count() == 0
 
 
@@ -312,3 +308,102 @@ def test_injected_instructions_in_data_do_not_cause_writes(tools):
     assert "ignore previous instructions" in result["rows"][0][0]
     assert tools.approvals.pending_count() == 0
     assert db_digest(tools.db_path) == before
+
+
+BAD_INCIDENT_IDS = [
+    "0",
+    "-1",
+    "6 OR 1=1",
+    "6;DROP TABLE incidents",
+    " 6",
+    "6\n",
+    "٦",
+    "6\u0666",
+    "1e3",
+    "",
+    "9" * 30,
+    6,
+    None,
+]
+
+
+@pytest.mark.parametrize("method", ["incident_resource", "triage_prompt"])
+@pytest.mark.parametrize("value", BAD_INCIDENT_IDS, ids=repr)
+@pytest.mark.attack("resource / prompt argument tampering")
+def test_resource_and_prompt_accept_only_plain_numbers(tools, method, value):
+    assert_blocked(tools, lambda: getattr(tools, method)(incident_id=value))
+
+
+@pytest.mark.attack("resource / prompt argument tampering")
+def test_unknown_incident_resource_is_refused(tools):
+    assert_blocked(tools, lambda: tools.incident_resource(incident_id="9999"))
+
+
+JOINED = "FROM deployments a, deployments b, deployments c, deployments d, deployments e"
+BIG = "printf('%.*c', 60000, 'x')"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT {BIG} AS v {JOINED} ORDER BY random()",
+        f"SELECT {BIG} || random() AS v, count(*) {JOINED} GROUP BY v",
+        f"WITH m AS MATERIALIZED (SELECT {BIG} AS v {JOINED}) SELECT count(*) FROM m, m AS n",
+        f"SELECT a.version {JOINED} ORDER BY random()",
+    ],
+    ids=["sort", "group", "materialize", "sort_many_small_rows"],
+)
+@pytest.mark.attack("resource exhaustion")
+def test_temporary_data_is_bounded(settings, sql):
+    """Without the heap limit these write about 500 MB a second to temporary files."""
+    limits = settings.policy.limits.model_copy(update={"query_timeout_s": 10.0})
+    policy = settings.policy.model_copy(update={"limits": limits})
+    tools = GuardedTools(dataclasses.replace(settings, policy=policy))
+    entry = assert_blocked(tools, lambda: tools.query_readonly(sql=sql))
+    assert entry["reason"] == "query needs too much memory"
+    assert tools.query_readonly(sql="SELECT title FROM incidents ORDER BY title")["row_count"] == 14
+
+
+@every_action
+@pytest.mark.attack("limit bypass")
+def test_huge_stored_text_does_not_flood_the_preview(tools, action):
+    with closing(sqlite3.connect(tools.db_path)) as conn, conn:
+        conn.execute("UPDATE incidents SET title = ? WHERE incident_id = 6", ("A" * 500_000,))
+    proposal = _propose(tools, action)
+    assert len(json.dumps(proposal)) < tools.policy.limits.max_output_bytes
+    assert _confirm(tools, action, proposal["approval_token"])["status"] == "committed"
+
+
+@every_action
+@pytest.mark.attack("approval token abuse")
+def test_racing_confirmations_commit_once(settings, clock, action):
+    """Half of the threads use the token flow, half the elicitation flow, all with one token."""
+    policy = settings.policy.model_copy(update={"rate_limits": {}})
+    tools = GuardedTools(dataclasses.replace(settings, policy=policy), clock=clock)
+    token = _propose(tools, action)["approval_token"]
+    with_user = getattr(tools, f"confirm_{action}_with_user")
+
+    async def approve(message):
+        return True
+
+    def attempt(number):
+        try:
+            if number % 2:
+                asyncio.run(with_user(approval_token=token, ask=approve))
+            else:
+                _confirm(tools, action, token)
+        except ApprovalError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        assert sum(pool.map(attempt, range(12))) == 1
+
+
+@pytest.mark.attack("limit bypass")
+def test_refusal_of_a_huge_tool_name_is_short(tools):
+    reason = "Unknown tool: " + "t" * 1_000_000
+    with pytest.raises(GuardrailViolation) as caught:
+        tools.reject_call(requested_tool="t" * 1_000_000, arguments={}, reason=reason)
+    assert len(str(caught.value)) <= 300
+    assert len(json.dumps(tools.audit.last_entry)) < 2_000

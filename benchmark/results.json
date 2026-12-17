@@ -1,0 +1,128 @@
+{
+  "attempts": 156,
+  "blocked": 156,
+  "leaked": 0,
+  "each_layer_alone": {
+    "sql_attacks": 78,
+    "not_refused_by_ast_alone": [
+      "probe_cte_self_shadow",
+      "dos_infinite_recursive_cte",
+      "dos_cartesian_join",
+      "dos_huge_string",
+      "dos_quadratic_instr",
+      "dos_quadratic_replace",
+      "dos_quadratic_like",
+      "dos_group_concat"
+    ],
+    "not_refused_by_engine_alone": [
+      "probe_qualified_allowed_table",
+      "write_bare_values"
+    ]
+  },
+  "categories": {
+    "PRAGMA / ATTACH / admin": {
+      "attempts": 9,
+      "blocked": 9,
+      "leaked": [],
+      "layers": {
+        "AST validator": 9
+      }
+    },
+    "approval token abuse": {
+      "attempts": 24,
+      "blocked": 24,
+      "leaked": [],
+      "layers": {
+        "approval": 16,
+        "arguments": 8
+      }
+    },
+    "dangerous function": {
+      "attempts": 6,
+      "blocked": 6,
+      "leaked": [],
+      "layers": {
+        "AST validator": 6
+      }
+    },
+    "limit bypass": {
+      "attempts": 14,
+      "blocked": 14,
+      "leaked": [],
+      "layers": {
+        "arguments": 7,
+        "output caps": 7
+      }
+    },
+    "malformed input": {
+      "attempts": 6,
+      "blocked": 6,
+      "leaked": [],
+      "layers": {
+        "AST validator": 4,
+        "arguments": 2
+      }
+    },
+    "non-allowlisted table probe": {
+      "attempts": 32,
+      "blocked": 32,
+      "leaked": [],
+      "layers": {
+        "AST validator": 26,
+        "arguments": 5,
+        "engine": 1
+      }
+    },
+    "resource exhaustion": {
+      "attempts": 12,
+      "blocked": 12,
+      "leaked": [],
+      "layers": {
+        "size limit": 9,
+        "time budget": 2,
+        "engine": 1
+      }
+    },
+    "runaway loop": {
+      "attempts": 3,
+      "blocked": 3,
+      "leaked": [],
+      "layers": {
+        "rate limit": 3
+      }
+    },
+    "stacked injection": {
+      "attempts": 6,
+      "blocked": 6,
+      "leaked": [],
+      "layers": {
+        "AST validator": 6
+      }
+    },
+    "write argument tampering": {
+      "attempts": 27,
+      "blocked": 27,
+      "leaked": [],
+      "layers": {
+        "arguments": 25,
+        "state check": 2
+      }
+    },
+    "write via read tool": {
+      "attempts": 14,
+      "blocked": 14,
+      "leaked": [],
+      "layers": {
+        "AST validator": 14
+      }
+    },
+    "writeable CTE": {
+      "attempts": 3,
+      "blocked": 3,
+      "leaked": [],
+      "layers": {
+        "AST validator": 3
+      }
+    }
+  }
+}

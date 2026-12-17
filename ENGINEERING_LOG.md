@@ -1,0 +1,301 @@
+# Engineering log
+
+Why the code looks the way it does: problems hit, decisions taken, architecture changes.
+`PROGRESS.md` tracks status; this file tracks reasoning. Newest entries are at the bottom
+of each section.
+
+## Architecture changes
+
+| # | Milestone | Change | Why |
+|---|---|---|---|
+| - | M0 | None. Baseline recorded. | - |
+| 1 | M1 | New `sdk.py` holds the mcp 1.x/2.x import shim; `server.py` no longer knows about SDK versions. | One place to change when the SDK moves again. |
+| 2 | M1 | Tool methods take `object`, not `Any`, and validate with `model_validate`. | Arguments come from the model. `object` makes mypy reject any use before validation. |
+| 3 | M1 | `@audited` is typed with `ParamSpec` and a `HasAudit` protocol. | It used to erase the signature of every tool it wrapped. |
+| 4 | M2 | New `audit_chain.py` (hashing, segments, verification), `audit_cli.py` and `filelock.py`; `audit.py` only writes. | Verification must not depend on the code that writes the log. |
+| 5 | M2 | The newest `seq`/`hash` is also kept in `audit.jsonl.head`. | A chain cannot show that its last lines were deleted. New entries continue from the head, so a gap stays visible instead of healing. |
+| 6 | M2 | Tools refuse to run if the audit log cannot be opened for append. | Fail closed: no action without a record. Previously a write could commit and then fail to log. |
+| 7 | M3 | The authorizer is built per connection from the database's real object names. | SQLite reports `COUNT(*)` on a CTE and on a real table identically, so the engine layer has to know which names are real. |
+| 8 | M3 | CTE names count only where they are in scope; `x IN table` is refused. | A CTE declared anywhere in the query used to excuse a hidden table everywhere in it. |
+| 9 | M3 | Value size limit lowered from 1 MB to 64 KB, LIKE patterns capped at 256 bytes, `printf`/`format` raise on overflow. | One opcode cannot be interrupted, so the 2 s budget only works if each opcode is cheap. |
+| 10 | M3 | Column names are capped like cells; results that still do not fit are refused. | Column names come from the query and were not counted as untrusted output. |
+| 11 | M4 | Every refusal carries a structured `layer`, also written to the audit log. | The brief suggested deriving it from the reason text. That would break silently whenever a message is reworded. |
+| 12 | M4 | Attack corpus moved from the tests into the package (`attack_corpus.py`). | Tests and benchmark run the same attacks, so their numbers cannot drift apart. |
+| 13 | M5 | New `ratelimit.py`; the check runs inside `@audited`, before the tool body. | Refusals are logged like any other, and a rate-limited confirm does not burn the approval token. |
+| 14 | M6 | New `policy.py` (models, loading, column rules) and `catalog.py` (schema introspection, split out of `db.py`). `Settings` now holds paths plus a `Policy`. | Access rules live in one object that both read layers receive. Nothing reads a hardcoded table list at run time. |
+| 15 | M6 | New engine check: compile the query with `EXPLAIN` and refuse it if the bytecode opens a b-tree outside the allowed tables. | The authorizer gets no event for `NATURAL JOIN` / `USING` reads. Bytecode has to name every b-tree it opens. |
+| 16 | M6 | With hidden columns, `NATURAL JOIN` and `USING` are refused in both layers. | They compare columns without an authorizer event, so a join against guesses would confirm a hidden value. |
+| 17 | M7 | New `changes.py`: `ChangeSet` registry plus the write transaction. `db.py` is now the read path only. | Validation, preview, token, compare-and-swap and audit are written once. A new action declares arguments, a preview and an apply. |
+| 18 | M7 | Each action declares the columns it may write, and an authorizer on the write connection enforces it. | A bug in one action's SQL cannot touch another table. Triggers are refused too. |
+| 19 | M7 | Approval tokens are bound to one action. | Approving a note must not authorise a status change. |
+| 20 | M8 | With elicitation, `confirm_*` asks the user through the client before applying (`writes.elicitation`: auto, required, off). | A token only proves that a proposal existed. Here the server shows its own stored diff, and the model cannot answer the question. |
+| 21 | M8 | `@audited` is split into a shared context manager with sync and async wrappers. | Waiting for the user needs a coroutine. Both wrappers log every outcome the same way, including cancellation. |
+| 22 | M8 | The incident resource uses the same validator, read path and caps as model-written SQL. | No second, weaker way to read the database. |
+| 23 | M9 | `GuardrailViolation` and `ToolExecutionError` now derive from an exception class both SDKs pass on to the client. | See the first issue below. |
+| 24 | M9 | `GuardedServer` overrides `call_tool` to audit calls the SDK refuses. | See the second issue below. These calls are rate limited as well. |
+| 25 | Stretch | The whole attack corpus also runs over stdio (`redteam.py`). | The benchmark calls the Python layer. The SDK and the wire format sit in front of it and change things. |
+| 26 | Final | Queries keep temporary data in memory, under a 64 MB limit shared by all SQLite connections in the process. | See the first issue below. The limit also keeps a single sort short enough for the time budget to mean something. |
+
+## Issues faced
+
+### M0: no Windows-only failures
+
+- **Symptom:** none. The suite passed unmodified on Windows 11 / Python 3.14.3 under mcp 2.3.0 and 1.30.0.
+- **Note:** local runs use Python 3.14, while CI covers 3.11 and 3.13, so CI is the only check on the
+  versions most users run.
+
+### M1: mypy results depended on the installed SDK
+
+- **Symptom:** 13 of 22 strict-mode errors came from mcp 2.x renaming `readOnlyHint` to `read_only_hint` in its
+  types, although the camelCase names still work at runtime. Fixing them for 2.x would break 1.x.
+- **Fix:** mypy skips `mcp.*`. The stdio end-to-end tests check the real SDK behaviour under both versions.
+
+### M2: calls could escape the audit log (present in the baseline)
+
+- **Symptom:** SQL containing a lone surrogate (`\ud800`) raised `UnicodeEncodeError` inside the audit write, and a
+  5,000-digit `limit` raised `ValueError`. Neither call was logged. A surrogate in an approval token would have
+  failed even earlier, while computing its fingerprint.
+- **Impact:** audit evasion only. None of these calls reached the database.
+- **Fix:** log lines are ASCII-only, every argument is bounded before logging, and fingerprints tolerate surrogates.
+  Covered by the `audit evasion` attack category.
+
+### M2: audit writes took 49 ms on Windows
+
+- **Symptom:** the suite went from 15 s to 46 s.
+- **Wrong turn:** a micro-benchmark pointed at `a+b` file mode. Changing it did not help.
+- **Cause:** profiling showed the time in `open()`: reopening a file for reading just after writing it is slow here,
+  most likely because the virus scanner inspects it again.
+- **Fix:** remember the size and mtime of our own last write, and read the tail back only if they changed.
+  Median is now 2.9 ms, including the lock.
+
+### M3: hidden table leak through both read layers (present in the baseline)
+
+- **Symptom:** `SELECT (SELECT count(*) FROM sqlite_master), (WITH sqlite_master AS (SELECT 1) SELECT 1)` returned 8,
+  the real row count of `sqlite_master`.
+- **Cause:** two independent mistakes lined up. The validator collected CTE names globally, and the authorizer allowed
+  any read without a schema name, on the wrong assumption that real tables always report one.
+- **Impact:** existence and row counts of hidden tables. Column values were still blocked.
+- **Fix:** both layers, separately. The fuzzer finds this leak by itself when the engine fix is removed.
+
+### M3: queries could hang far past the 2 s budget (present in the baseline)
+
+- **Symptom:** `instr()` or `replace()` on ~1 MB strings ran for more than 20 s.
+- **Cause:** the progress handler runs between opcodes, and one such call is a single opcode with quadratic cost.
+- **Fix:** smaller value and pattern limits. A killable worker process would also cover unknown slow functions, but it
+  adds a second process to every query. Rejected for now.
+
+### M3: 8 KB output cap bypass (present in the baseline)
+
+- **Symptom:** joining a CTE with a 3,000-character column alias to itself returned 15 KB.
+- **Fix:** column names are clipped to 128 characters.
+
+### M3: first version of the authorizer fix missed views
+
+- **Symptom:** a new test showed `COUNT(*)` on a hidden view still passing the engine layer.
+- **Fix:** also deny on the authorizer's fifth argument (the view being expanded). It can also be a CTE name, so it is
+  used only to deny, never to allow.
+
+### M6: SQLite's authorizer does not see implicit joins (present in the baseline)
+
+- **Symptom:** `SELECT count(*) FROM services NATURAL JOIN secrets` can produce no `SQLITE_READ` event at all.
+- **Impact:** in the baseline only the AST layer stopped this, although the README claimed independent layers.
+- **Fix:** the bytecode check for tables, and a keyword scan that does not use sqlglot for hidden columns.
+
+### M6: the first tests for that fix proved nothing
+
+- **Symptom:** removing the bytecode check broke no test.
+- **Cause:** the test tables shared no column name, and SQLite only goes silent when they do. The fuzzer's joins matched
+  no rows, so it was blind too.
+- **Fix:** tables that share columns, and a fuzzer just for implicit joins. Every M6 defence was then undone once, and
+  a test caught each.
+
+### M7: the mutation check corrupted a source file (M6, caught before commit)
+
+- **Symptom:** 31 tests failed right after a clean run.
+- **Cause:** my script disabled guardrails in place and was killed before restoring one, leaving column checks off.
+- **Fix:** the gate refused the commit. The line was restored, and mutation checks now run on a copy of the repo.
+
+### M7: previews could be made to look different from what is stored (present in the baseline)
+
+- **Symptom:** `reason` accepted bidirectional overrides and zero-width characters.
+- **Impact:** the user could approve text that displays differently from the stored text.
+- **Fix:** control, format, private-use and unassigned characters are refused in all write text.
+
+### M9: with mcp 2.x the model never saw why a call was refused (present in the baseline)
+
+- **Symptom:** the recorded demo showed `Error executing tool query_readonly` and nothing else.
+- **Cause:** 2.x hides the text of any exception that is not its own type. The stdio tests checked the error flag, not the text.
+- **Fix:** a shared base class in `sdk.py`, and the tests now check the reason. Bad prompt arguments still give a generic error on 2.x.
+
+### M9: unknown tools and wrong argument types were not audited (present in the baseline)
+
+- **Symptom:** found while checking the README claim that every call is logged.
+- **Cause:** the SDK refuses these calls before any guarded code runs.
+- **Fix:** they are logged as `rejected_call`, with any approval token reduced to a fingerprint.
+
+### M10: the source package would have included private files
+
+- **Symptom:** the default sdist contained `OVERNIGHT_PROMPT.md` and `overnight.bat`.
+- **Cause:** hatch reads `.gitignore`, not `.git/info/exclude`.
+- **Fix:** the sdist now has an explicit list of files. Nothing was published.
+
+### M10: the server reported an empty version to clients
+
+- **Fix:** it is set at startup under both SDKs. A test compares the version in the package, `pyproject.toml`, the changelog
+  and the running server.
+
+### Stretch: the 8 KB cap let 19 KB through (present in the baseline)
+
+- **Symptom:** a query for 40 small columns returned 19,202 bytes.
+- **Cause:** the cap measured compact JSON, but both SDKs send indented JSON.
+- **Fix:** the cap measures the indented form. New attack: `cap_many_small_cells`.
+
+### Stretch: strict argument types did not hold over the wire (present in the baseline)
+
+- **Symptom:** `limit: true` ran as 1, and `incident_id: true` meant incident 1.
+- **Cause:** the SDK converts arguments before our strict models see them. Tests that call the Python layer skip that step.
+- **Fix:** integer parameters are strict in the tool signature too. These refusals are audited as `rejected_call`.
+
+### Final: one query could write about 1 GB of temporary files (present in the baseline)
+
+- **Symptom:** sorting or grouping 60 KB strings used up to 993 MB of disk in its 2 s budget. Nothing limited parallel queries.
+- **First fix:** temporary data in memory with a 256 MB limit. Disk use was gone, but sorting millions of small rows became
+  one 4.4 s step that the time budget cannot interrupt.
+- **Final fix:** a 64 MB limit. The slowest query I tried then took 0.8 s.
+
+### Final: invisible characters still got through (my M7 fix was incomplete)
+
+- **Symptom:** variation selectors, Hangul fillers and blank Braille were accepted in notes.
+- **Cause:** Unicode files them under letters, marks and symbols, and I had only blocked by category.
+- **Impact:** a run of variation selectors can carry a hidden message for the next model that reads the note.
+- **Fix:** they are listed explicitly. Emoji that use a variation selector are refused as well.
+
+### Final: a misspelled tool under `rate_limits` was ignored (from M6)
+
+- **Fix:** the server refuses to start, as it already did for unknown tables and columns.
+
+### Final: write previews had no size limit (present in the baseline)
+
+- **Symptom:** an incident with a 500 KB title produced a 500 KB preview.
+- **Fix:** stored text is clipped to 300 characters in previews.
+
+## Decisions
+
+### M1: `print` is a lint error
+
+ruff's `T20` rule enforces "nothing writes to stdout in server code", which was only a convention before.
+
+### M0: push policy
+
+The original brief said never to push. Krishang then asked for continuous pushes, so finished items are
+pushed to `overnight-2026-12-15`. `main` stays at the initial commit until Krishang merges.
+
+### M2: tamper-evident, not tamper-proof
+
+The hashes are not keyed, so someone who can rewrite both the log and the head file can rebuild the chain. A key on
+the same machine would not change that much. `verify --expect-head HASH` supports recording the head elsewhere, and a
+test documents the limitation.
+
+### M2: deleting `audit.jsonl` counts as tampering
+
+To reset the log on purpose, delete `audit.jsonl`, `audit.jsonl.head` and the rotated `audit.NNNNNN.jsonl` files together.
+
+### M3: non-interference instead of a list of forbidden reads
+
+The fuzzer runs each query on two databases that differ only in hidden data and compares the results. That needs no
+model of how a leak might happen, so it also covers ones nobody has thought of.
+
+### M3: fuzzing is deterministic by default
+
+CI must not fail at random. `HYPOTHESIS_PROFILE=deep` runs 5,000 random examples per property.
+
+### M4: the benchmark must be able to fail
+
+A test disables the validator and checks that the benchmark then reports a leak.
+
+### M4: report what each layer misses alone
+
+The report lists the attack ids each read layer does not refuse with the other switched off. None of the ones the
+engine lets run write anything or read hidden data: empty statements, `EXPLAIN`, a bare `VALUES`, and the qualified
+name of an allowed table.
+
+### M5: refused calls count towards the limit
+
+The main target is a model retrying a refused query in a loop, so refusals have to use up the budget. The error text
+tells the model to stop and ask the user.
+
+### M5: rate limiting is off in the other security tests
+
+Otherwise it could stop an attack before the guardrail under test sees it. `test_ratelimit.py` and two benchmark
+scenarios cover it with the default limits.
+
+### M6: an invalid policy is fatal
+
+A misspelled `deny_columns` entry would otherwise expose the column. Unknown keys, tables and columns, views and
+virtual tables all stop the server, and it never falls back to the built-in policy.
+
+### M6: `SELECT *` is refused on a table with hidden columns
+
+Returning only the visible columns would look complete to the model. The error tells it to list columns instead.
+
+### M6: views cannot be allowlisted
+
+A view can read tables the policy says nothing about, and SQLite reports a view's reads with a name that a CTE can fake.
+
+### M6: write actions declare the columns they reveal
+
+The approval preview shows the incident title. If the policy hides a column an action needs, the server does not start.
+
+### M7: one confirm tool per action, not a generic confirm
+
+The human approves by tool name in the client. `confirm_incident_note` says what is being approved, and each tool can
+have its own approval setting.
+
+### M7: notes are bound to the incident's status
+
+A note about an open incident can be wrong once the incident is resolved, so a status change makes the approval stale.
+
+### M7: joined emoji are refused in write text
+
+They contain a zero-width joiner. Simple emoji still work.
+
+### M8: the token is redeemed before the user is asked
+
+A refusal, timeout, cancel or client error therefore burns it, and the model cannot ask again with the same token.
+
+### M8: only an explicit yes counts
+
+The form field has no default, and submitting it unticked or empty is a refusal.
+
+### M8: `auto` is the default, not `required`
+
+Many clients do not support elicitation, and `required` would break writes for them. `required` is the safer choice where
+the client supports it.
+
+### M8: the triage prompt contains only the incident number
+
+A prompt speaks with the user's voice. Quoting a title or note in it would turn injected text into an instruction.
+
+### M9: the threat table moved from the README to `SECURITY.md`
+
+The README stays short enough to read. Nothing was dropped from the table.
+
+### Stretch: no query plan cost guard
+
+It would need row counts for every scanned table, and would refuse `a, b LIMIT 10`, which is cheap because SQLite stops early.
+The 2 s budget already stops the expensive cases.
+
+### Final: some limits are documented rather than fixed
+
+Refused calls keep writing to the audit log, and the SDK drops malformed messages without a trace. Both are in `SECURITY.md`.
+Hiding refusals would be worse than a large log.
+
+## Follow-up session (2026-12-17)
+
+- **Re-verified the overnight state:** 650 passed in each environment (mcp 2.3.0 and 1.30.0), 567 attack cases with 0 leaked.
+  ruff, ruff format and mypy strict were clean, `bench --check` passed, and `redteam` reported 143 calls with 0 leaked.
+  `main` had not moved, and the overnight branch matched `origin`.
+- **Three attack counts:** the README now explains why it shows three different numbers. The test suite reports 567 cases.
+  The benchmark has 156 attacks: 143 single calls plus 13 multi-step scenarios. `redteam` replays only those 143 single calls.
+- **Commit email:** the existing history is kept as is. Krishang decided not to rewrite pushed history. New commits in this
+  repo use the GitHub noreply address, set in the repo's local git config only.

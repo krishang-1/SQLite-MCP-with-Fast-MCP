@@ -9,6 +9,8 @@ venv/
 logs/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.hypothesis/
 
 # Runtime artefacts (regenerate with `sqlite-mcp-seed`)
 *.db
@@ -17,6 +19,8 @@ logs/
 *.db-shm
 audit.jsonl
 *.jsonl
+*.jsonl.head
+*.jsonl.lock
 
 # Editors / OS
 .vscode/

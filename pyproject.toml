@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sqlite-mcp-guard"
-version = "0.1.0"
-description = "Guardrailed SQLite MCP server: AST-validated read-only SQL, engine-level authorizer, two-step human-approved writes, and JSONL audit logging."
+version = "0.2.0"
+description = "Guardrailed SQLite MCP server: validated read-only SQL, engine-level authorizer, two-step approved writes and a tamper-evident audit log."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Krishang" }]
@@ -23,17 +23,55 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14", "hypothesis>=6.100"]
 
 [project.scripts]
 sqlite-mcp-guard = "sqlite_mcp_guard.server:main"
 sqlite-mcp-seed = "sqlite_mcp_guard.seed:main"
+sqlite-mcp-audit = "sqlite_mcp_guard.audit_cli:main"
 
 [project.urls]
 Repository = "https://github.com/krishang-1/SQLite-MCP-with-Fast-MCP"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sqlite_mcp_guard"]
+
+[tool.hatch.build.targets.sdist]
+# An explicit list, so that local files (databases, logs, notes) can never end up in a release.
+include = ["/src", "/tests", "/benchmark", "/docs", "/scripts", "/*.md", "/policy.example.toml", "/uv.lock"]
+exclude = ["/OVERNIGHT_PROMPT.md", "/PROGRESS.md", "/BACKLOG.md"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+# T20 forbids print(): under the stdio transport a stray print corrupts the JSON-RPC stream.
+# S is flake8-bandit; ANN401 keeps Any out of public signatures.
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ANN", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/sqlite_mcp_guard/seed.py" = ["E501"]  # prose in the demo data
+"src/sqlite_mcp_guard/attack_corpus.py" = ["E501", "S608"]  # attack strings
+# Tests assert, use long attack strings, and do not need annotations.
+"tests/*" = ["S101", "S105", "ANN", "E501", "S603", "S608", "RUF001"]
+
+[tool.mypy]
+strict = true
+warn_unused_ignores = true
+warn_unreachable = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+# Both SDK generations are supported and their types disagree, so treat mcp as untyped.
+module = "mcp.*"
+follow_imports = "skip"
+ignore_missing_imports = true  # each generation lacks some modules of the other
+
+[[tool.mypy.overrides]]
+# The SDK decorators are untyped as a result of the override above.
+module = "sqlite_mcp_guard.server"
+disallow_untyped_decorators = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
