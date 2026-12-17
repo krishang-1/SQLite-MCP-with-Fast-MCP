@@ -4,7 +4,7 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 6 commits, pushed; CI on last push: N1c passed, N1d pending (check next iteration)
+- Branch: `overnight-2026-12-17`, 8 commits, pushed; CI on last push: N1c passed, N1d pending (check next iteration)
 - Tests: 878 passed (mcp 2.3.0), 878 passed (mcp 1.30.0); attack cases: 670, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 82.9 % (34 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. The 0 % is
   after narrowing three patterns against that same corpus (first run: 3 of 64 flagged), so it is not a held-out rate.
