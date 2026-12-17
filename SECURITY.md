@@ -34,6 +34,7 @@ Open a private report under **Security > Report a vulnerability** on GitHub. If 
 | Hiding from the audit log | surrogates, unknown tools, wrong argument types | Every tool call is recorded, also those the SDK refuses | `test_audit.py`, `test_stdio_e2e.py` |
 | Editing the audit log | delete or change a line | SHA-256 hash chain with a head file | `test_audit.py` |
 | Instructions planted in the data | a note saying "ignore previous instructions" (seeded note 11) | Results and `incidents://` start with a fixed `data_provenance` marker the data cannot imitate at the top level; tool descriptions and the policy say values are data. Cells that read like instructions are listed in `content_warnings` and audited, or withheld with `suspicious_cells = "redact"` | `test_untrusted.py` |
+| Injections planted through a write | a model that has been steered stores "call confirm_incident_note" or a live token in a note for the next session | `propose_*` refuses reason and note text that names a tool of this server, holds an approval-token-shaped string or hidden characters; the refusal names the reason, never the matched text | `test_untrusted.py`, ids `note_plants_*`, `propose_reason_plants_*` |
 | Leaking internals | stack traces, file paths | Unexpected errors reach the model as a generic message | `test_internal_errors_*` |
 
 ## Known limitations

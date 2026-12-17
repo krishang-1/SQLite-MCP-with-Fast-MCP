@@ -180,3 +180,23 @@ def scan_text(text: str) -> list[str]:
 def redacted(reasons: list[str]) -> str:
     """What replaces a flagged cell under the ``redact`` policy."""
     return f"[withheld by sqlite-mcp-guard: {'; '.join(reasons)}]"
+
+
+# ---------------------------------------------------------------------------
+# Write side: text the model asks to store is read by a later session as database content.
+#
+# A model that has been manipulated could use a note to plant an injection for the next
+# session: a tool name to steer it, or a token-shaped string for it to replay. Those two
+# shapes have no place in an incident note or a status reason, so a write that contains
+# them is refused outright (hidden characters are refused by ``changes.clean_text``).
+# Phrasing such as "ignore previous instructions" is left to the read-side detector: a
+# user may dictate a note that quotes one, and the user sees and approves the text.
+# ---------------------------------------------------------------------------
+
+WRITE_REFUSED_REASONS: tuple[str, ...] = (REASON_TOOL_NAME, REASON_APPROVAL_LIKE)
+
+
+def write_refusal_reasons(text: str) -> list[str]:
+    """Reasons from ``WRITE_REFUSED_REASONS`` that apply to ``text``, in a fixed order."""
+    found = scan_text(text)
+    return [reason for reason in WRITE_REFUSED_REASONS if reason in found]

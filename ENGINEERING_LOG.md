@@ -367,3 +367,24 @@ Same structure as above: architecture changes, issues, decisions, newest last.
 - **Trap (new):** a mutation script that copies the repo with `ignore_patterns("audit*")` (meant for `audit.jsonl`) also
   skips `audit.py`. Every mutant then "fails" with an ImportError and looks caught. Check that the unmutated copy passes,
   and print the first failing test, not just the exit code.
+
+### N1c: refuse planted injections in write text
+
+- **Architecture:** `untrusted.write_refusal_reasons` reuses the read-side detector and keeps only two of its reasons,
+  "names a tool of this server" and "approval-token-shaped string". `changes.clean_text` (the validator behind every
+  reason and note) refuses text with either, after the existing hidden-character check. One definition serves reads
+  and writes, so full-width tool names and mixed-case variants are folded the same way on both sides.
+- **Decision: only two shapes on write.** Addressing an AI, "ignore previous instructions" and chat markup are not
+  refused. A user can dictate a note that quotes a phishing mail; the user sees and approves the exact text; and the
+  read side flags it for the next session anyway. Tool names and tokens have no business in an incident note, so
+  refusing them costs nothing legitimate. A test pins that a quoted injection is still proposable, and a mutant that
+  refuses every detector reason fails it.
+- **The refusal never echoes the text.** A model could paste its own pending token into a note. The message names the
+  reason only, and pydantic's `input_value` never reaches the model because `summarize_validation_error` uses `msg`.
+- **Left open (for the adversarial review):** the audit entry for a refused propose call still records the arguments,
+  so a live token pasted into a note lands in `audit.jsonl` in clear. Tokens are single-use with a 120 s lifetime and
+  the log is local, so this was left as is tonight; confirm tools already log only a fingerprint.
+- **Measured:** 6 new corpus entries (`note_plants_*`, `propose_reason_plants_*`), benchmark 162 attempts, 0 leaked.
+  Mutation check on a temp copy: 6 mutants (refusal off, each reason dropped, all reasons refused, text echoed, policy
+  line), all caught; the unmutated copy passes.
+- **Trap (repeat):** a 33-character "token" in a test did not match the 32-character shape. Count test tokens with code.

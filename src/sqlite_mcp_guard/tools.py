@@ -453,6 +453,8 @@ def _describe_writes(p: Policy) -> str:
    {confirmations}.
 - Tokens are single-use, expire after {p.approvals.ttl_s:g}s, work for one action only and are
   bound to the incident's status at proposal time. If anything changed, propose again.
+- Reasons and notes are read back by later sessions, so they must not contain tool names,
+  token-shaped strings or hidden characters; such text is refused.
 - Every change adds a row to incident_audit_notes and is logged."""
 
 

@@ -1,6 +1,6 @@
 {
-  "attempts": 156,
-  "blocked": 156,
+  "attempts": 162,
+  "blocked": 162,
   "leaked": 0,
   "each_layer_alone": {
     "sql_attacks": 78,
@@ -100,11 +100,11 @@
       }
     },
     "write argument tampering": {
-      "attempts": 27,
-      "blocked": 27,
+      "attempts": 33,
+      "blocked": 33,
       "leaked": [],
       "layers": {
-        "arguments": 25,
+        "arguments": 31,
         "state check": 2
       }
     },

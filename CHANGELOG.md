@@ -13,6 +13,9 @@
   chat-template markup and invisible or bidirectional characters, after folding case, full-width letters and hidden
   characters. New policy option `[content] suspicious_cells = "warn" | "redact"`; `redact` replaces flagged values
   with a placeholder that names the reasons. Default `warn`.
+- `propose_incident_status_update` and `propose_incident_note` refuse reason and note text that names a tool of this
+  server or contains an approval-token-shaped string, so a model cannot plant an injection for a later session.
+  Hidden characters were already refused.
 
 ### Documentation
 

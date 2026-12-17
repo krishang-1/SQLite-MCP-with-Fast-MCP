@@ -8,7 +8,7 @@ The first night's backlog (v0.2, M0-M10) is in git history.
 - [ ] **N1: Untrusted-content handling (indirect prompt injection).**
   - [x] Provenance marker on query results and `incidents://`, plus a line in tool descriptions and `db://guardrails-policy`.
   - [x] Detector for instruction-like cells, `content_warnings` (row/column, reason), audited; policy `warn` (default) or `redact`.
-  - [ ] `propose_*` refuses tool names, token-shaped strings and invisible characters in reason/note text.
+  - [x] `propose_*` refuses tool names, token-shaped strings and invisible characters in reason/note text.
   - [ ] Injection and benign corpora; detection and false-positive rates in the benchmark.
   - [ ] Attack tests: planted note #11, homoglyphs, splitting across columns, base64-looking blobs; limits documented.
 - [ ] **N2: Secure HTTP transport.** Streamable HTTP, loopback by default, `--allow-remote` + token for anything else,

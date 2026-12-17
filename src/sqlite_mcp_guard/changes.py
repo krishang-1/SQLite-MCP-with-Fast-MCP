@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from sqlite_mcp_guard.db import database_uri, open_readonly
 from sqlite_mcp_guard.errors import ApprovalError, GuardrailViolation
-from sqlite_mcp_guard.untrusted import is_deceptive
+from sqlite_mcp_guard.untrusted import is_deceptive, write_refusal_reasons
 
 IncidentStatus = Literal["open", "investigating", "mitigated", "resolved"]
 INCIDENT_STATUSES: tuple[str, ...] = ("open", "investigating", "mitigated", "resolved")
@@ -34,16 +34,23 @@ MAX_SHOWN_CHARS = 300
 
 
 def clean_text(value: str, *, field_name: str, min_length: int) -> str:
-    """Refuse text that would look different to the user than it is.
+    """Refuse text that would look different to the user than it is, or that plants an injection.
 
     The user approves what they see. Escape codes, bidirectional overrides and zero-width
-    characters can make the preview read differently from what gets stored.
+    characters can make the preview read differently from what gets stored. Stored text is
+    also read back by later sessions, so it must not name a tool or carry a token-shaped
+    string for them to act on (see ``untrusted.write_refusal_reasons``).
     """
     if any(c not in "\n\t" and is_deceptive(c) for c in value):
         raise ValueError(f"{field_name} must not contain control or invisible characters")
     value = value.strip()
     if len(value) < min_length:
         raise ValueError(f"{field_name} must be at least {min_length} non-blank characters")
+    # The message names the reasons only, never the matched text: it could be a live token.
+    if reasons := write_refusal_reasons(value):
+        raise ValueError(
+            f"{field_name} must not contain text a later session could act on: {'; '.join(reasons)}"
+        )
     return value
 
 

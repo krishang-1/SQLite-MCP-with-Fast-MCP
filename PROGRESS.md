@@ -4,13 +4,14 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 3 commits, pushed; CI on last push: N1a passed, N1b pending (check next iteration)
-- Tests: 714 passed (mcp 2.3.0), 714 passed (mcp 1.30.0); attack cases: 604, leaked: 0
-- Injection detector: built (N1b), `content_warnings` + audit + `warn`/`redact` policy. 27 injection and 18 benign
-  test strings, all classified correctly; this is a test list, not a measured rate. The rates come with the corpora (N1d).
+- Branch: `overnight-2026-12-17`, 4 commits, pushed; CI on last push: N1b passed, N1c pending (check next iteration)
+- Tests: 758 passed (mcp 2.3.0), 758 passed (mcp 1.30.0); attack cases: 627, leaked: 0; benchmark 162 attempts, 0 leaked
+- Injection detector: built (N1b), `content_warnings` + audit + `warn`/`redact` policy. Test lists of injection and benign
+  strings are all classified correctly; that is not a measured rate. The rates come with the corpora (N1d).
 - Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1a (untrusted-data marker);
-  N1b (detector for instruction-like cells)
-- Needs Krishang: nothing yet
+  N1b (detector for instruction-like cells); N1c (writes refuse tool names and token-shaped strings)
+- Needs Krishang: nothing yet. One open point logged for the final review: a refused propose call's arguments are
+  audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file).
 - How to review (cmd.exe):
 
 ```bat
@@ -61,3 +62,15 @@ pattern, scan after clip, write-side invisible check), all caught. Odd: my mutat
 `audit.py` in the copy, so the first run reported import errors as "caught"; fixed and rerun. Files: untrusted.py,
 guardrails.py, tools.py, policy.py, changes.py, test_untrusted.py, policy.example.toml, README, ARCHITECTURE, SECURITY,
 CHANGELOG, ENGINEERING_LOG.
+
+### Iteration 4: N1c write-side refusal (2026-12-18)
+
+CI for the N1b commit passed. `untrusted.write_refusal_reasons` (tool names and approval-token-shaped strings, using the
+read-side detector's normalisation) is checked in `changes.clean_text`, so both `propose_*` tools refuse such reason and
+note text; the refusal names the reason, never the text. Phrasing like "ignore previous instructions" is still storable
+(a user may quote a phishing mail) and is flagged on read; a test pins that. One line added to `db://guardrails-policy`.
+6 new corpus entries (benchmark 156 -> 162 attempts, 0 leaked), 44 new tests. Gate: 758 passed under mcp 2.3.0 and 1.30.0,
+627 attack cases, 0 leaked, ruff/format/mypy/bench clean. Mutation check on a temp copy: 6 mutants, all caught, unmutated
+copy passes. Odd: a test "token" was 33 characters and did not match; the first gate run raced with a test I added
+mid-run (757 vs 758), so the gate was rerun on the final tree. Files: untrusted.py, changes.py, tools.py,
+attack_corpus.py, test_untrusted.py, benchmark, README, SECURITY, CHANGELOG, ENGINEERING_LOG.
