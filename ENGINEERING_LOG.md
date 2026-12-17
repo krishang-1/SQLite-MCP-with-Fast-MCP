@@ -323,3 +323,19 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   name is given only as "starts with `claude_`".
 - **Gate script:** `overnight/gate.sh` (not committed) runs every gate step and prints its exit code. Reading only the
   tail of a step's output hid whether `bench --check` had passed, so the exit code is now explicit.
+
+### N1a: provenance marker for database values
+
+- **Architecture:** new `untrusted.py` holds the marker (`data_provenance` key plus one fixed sentence) and the line used in
+  tool descriptions, server instructions and `db://guardrails-policy`. `shape_result` puts the marker first in every
+  query result, so it is inside the 8 KB accounting; the incident resource has it once at the top and none per section.
+- **Why a top-level key:** cells sit inside `rows` and column names inside `columns`, so nothing stored in the database can
+  produce or overwrite a top-level key. A test aliases a column to `data_provenance` to show that it stays a column name.
+- **Decision:** `db://schema` and `describe_table` carry no marker. Their text is DDL and policy descriptions, which come from
+  whoever controls the schema and policy, not from row writers. The detector (N1b) is where row text gets inspected.
+- **Cost:** about 230 bytes of every result. The marker is paid for with rows, not added on top of the cap; a mutation
+  that appended it after the cap broke four cap tests.
+- **Trap (new):** ruff's S608 flagged the policy f-string once it grew another interpolation, because the text contains
+  "INSERT/UPDATE/DELETE". The section became its own helper like the others instead of a `noqa`.
+- **Trap (new):** `Path.write_text` on Windows writes CRLF. `.gitattributes` would normalise on commit, but the working
+  tree then differs from every other file. Edit scripts now get `sed -i 's/\r$//'` afterwards (or use `newline="\n"`).

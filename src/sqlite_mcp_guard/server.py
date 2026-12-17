@@ -26,6 +26,7 @@ from sqlite_mcp_guard.sdk import (
     supports_elicitation,
 )
 from sqlite_mcp_guard.tools import AskUser, GuardedTools
+from sqlite_mcp_guard.untrusted import TOOL_DESCRIPTION_LINE
 
 log = logging.getLogger("sqlite_mcp_guard")
 
@@ -33,7 +34,8 @@ SERVER_INSTRUCTIONS = (
     "Guarded access to a SQLite database. "
     "Read db://guardrails-policy and db://schema first. Use query_readonly for SELECTs only. "
     "Writes, where enabled, are two-step: a propose_* tool returns a diff and token; show the diff "
-    "to the user and call the matching confirm_* tool only after they explicitly approve."
+    "to the user and call the matching confirm_* tool only after they explicitly approve. "
+    + TOOL_DESCRIPTION_LINE
 )
 
 READ_ONLY = ToolAnnotations(
@@ -158,12 +160,14 @@ def build_server(tools: GuardedTools) -> Server:
     mcp.tool(annotations=READ_ONLY)(describe_table)
 
     def query_readonly(sql: str, limit: int = limits.default_rows) -> dict[str, Any]:
-        """Run ONE read-only SELECT against the database.
+        return tools.query_readonly(sql=sql, limit=limit)
+
+    query_readonly.__doc__ = f"""Run ONE read-only SELECT against the database.
 
         Returns columns, rows (as lists), row_count and truncation info. Results are capped
         in rows and bytes. Writes, PRAGMA, ATTACH and internal tables are refused.
+        {TOOL_DESCRIPTION_LINE}
         """
-        return tools.query_readonly(sql=sql, limit=limit)
 
     query_readonly.__annotations__.update(sql=sql_param, limit=limit_param)
     mcp.tool(annotations=READ_ONLY)(query_readonly)
@@ -179,7 +183,8 @@ def _register_incident_views(mcp: Server, tools: GuardedTools) -> None:
     @mcp.resource(
         "incidents://{incident_id}",
         name="incident",
-        description="One incident with its service, suspected deployment and notes (JSON).",
+        description="One incident with its service, suspected deployment and notes (JSON). "
+        + TOOL_DESCRIPTION_LINE,
         mime_type="application/json",
     )
     def incident(incident_id: str) -> str:

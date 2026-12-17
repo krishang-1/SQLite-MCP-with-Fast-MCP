@@ -19,7 +19,7 @@ sequenceDiagram
     A->>D: original SQL text
     D->>D: authorizer, bytecode check, time budget, size limits
     D-->>A: at most limit + 1 rows
-    A->>A: cap rows, bytes and cells, then write the audit entry
+    A->>A: mark the values as untrusted data, cap rows, bytes and cells, then write the audit entry
     A-->>M: result, or a refusal with the reason
 ```
 
@@ -63,6 +63,7 @@ sequenceDiagram
 | `policy.py`, `config.py` | Policy file and environment variables |
 | `catalog.py` | Schema of the visible tables, with hidden columns removed |
 | `ratelimit.py` | Token bucket per tool |
+| `untrusted.py` | The marker that labels database values as untrusted data |
 | `audit.py`, `audit_chain.py`, `filelock.py` | Audit log, hash chain, locking between processes |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
 | `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |

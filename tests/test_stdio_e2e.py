@@ -19,6 +19,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from sqlite_mcp_guard import __version__
+from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE, TOOL_DESCRIPTION_LINE
 
 
 def _attr(obj, *names):
@@ -130,6 +131,12 @@ def test_tools_and_resources_are_registered(session_results):
     }
     assert session_results["resources"] == {"db://schema", "db://guardrails-policy"}
     assert "CREATE TABLE incidents" in session_results["schema_text"]
+
+
+def test_untrusted_marker_and_description_over_the_wire(session_results):
+    assert _payload(session_results["ok"])[PROVENANCE_KEY] == PROVENANCE_NOTICE
+    assert session_results["incident"][PROVENANCE_KEY] == PROVENANCE_NOTICE
+    assert TOOL_DESCRIPTION_LINE in session_results["tools"]["query_readonly"].description
 
 
 def test_one_version_everywhere(session_results):

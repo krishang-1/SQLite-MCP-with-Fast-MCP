@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Query results and the `incidents://` resource start with a fixed `data_provenance` marker saying that the values are
+  untrusted data from the database, not instructions. It counts towards the 8 KB output cap. The `query_readonly` and
+  `incidents://` descriptions, the server instructions and `db://guardrails-policy` say the same.
+
 ### Documentation
 
 - README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it

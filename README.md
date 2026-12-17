@@ -119,7 +119,7 @@ Point `SQLITE_MCP_POLICY_PATH` at the file and `SQLITE_MCP_DB_PATH` at the datab
 |---|---|---|
 | Tool | `list_tables()` | Visible tables with descriptions and row counts |
 | Tool | `describe_table(table_name)` | Columns, types, keys and DDL |
-| Tool | `query_readonly(sql, limit=25)` | One SELECT, at most 50 rows and 8 KB |
+| Tool | `query_readonly(sql, limit=25)` | One SELECT, at most 50 rows and 8 KB. Results start with a `data_provenance` marker: the values are untrusted data, not instructions. |
 | Tool | `propose_incident_status_update(incident_id, new_status, reason)` | Previews a status change and returns a token. Changes nothing. |
 | Tool | `confirm_incident_status_update(approval_token)` | Applies it, with an audit note in the same transaction |
 | Tool | `propose_incident_note(incident_id, note)` | Previews a timeline note and returns a token. Changes nothing. |
@@ -183,7 +183,7 @@ One entry (hashes shortened):
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 567 attack cases (the corpus plus fuzzing, per-layer and audit tests), the benchmark 156 attacks (the 143 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 143 calls, because it replays only the single calls.
+The three tools count differently: the test suite reports 571 attack cases (the corpus plus fuzzing, per-layer and audit tests), the benchmark 156 attacks (the 143 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 143 calls, because it replays only the single calls.
 
 ## License
 

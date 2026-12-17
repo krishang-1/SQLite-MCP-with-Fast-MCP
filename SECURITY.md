@@ -33,13 +33,14 @@ Open a private report under **Security > Report a vulnerability** on GitHub. If 
 | Bug in a write action | an `UPDATE` on the wrong table | Authorizer allows only the columns the action declared | `test_buggy_action_cannot_write_outside_its_declaration` |
 | Hiding from the audit log | surrogates, unknown tools, wrong argument types | Every tool call is recorded, also those the SDK refuses | `test_audit.py`, `test_stdio_e2e.py` |
 | Editing the audit log | delete or change a line | SHA-256 hash chain with a head file | `test_audit.py` |
+| Instructions planted in the data | a note saying "ignore previous instructions" (seeded note 11) | Results and `incidents://` start with a fixed `data_provenance` marker the data cannot imitate at the top level; tool descriptions and the policy say values are data | `test_untrusted.py` |
 | Leaking internals | stack traces, file paths | Unexpected errors reach the model as a generic message | `test_internal_errors_*` |
 
 ## Known limitations
 
 - **A token is not a human.** It proves that a proposal existed, not that someone agreed. A model that ignores its instructions can confirm its own proposal. Two things put a person in between: elicitation, where the server shows its own stored diff to the user, and the client's per-tool approval prompt. Keep the `confirm_*` tools on "ask every time". If your client supports elicitation, set `elicitation = "required"` in the policy.
 - **The client is trusted.** A client that answers elicitation requests automatically removes that gate, and the server cannot tell.
-- **The server cannot stop prompt injection in the data.** It returns what the tables contain. It limits what an injected instruction can achieve here, not what the model does with other tools.
+- **The server cannot stop prompt injection in the data.** It returns what the tables contain, labelled as untrusted data; a label is advice to the model, not enforcement. It limits what an injected instruction can achieve here, not what the model does with other tools.
 - **Visible data can be read in full.** Limits apply per call. A model can page through every allowed row, up to the rate limit.
 - **The audit chain is not keyed.** Someone who can rewrite all audit files can rebuild the chain. Store the head hash elsewhere and check it with `sqlite-mcp-audit verify --expect-head HASH`.
 - **The audit log contains query text**, including any values the model put there. Protect it like the database.

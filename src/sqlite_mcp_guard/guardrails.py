@@ -26,6 +26,7 @@ from sqlglot.errors import ParseError
 from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.policy import AccessRules
+from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE
 
 DEFAULT_ACCESS = AccessRules.unrestricted(ALLOWED_TABLES)
 
@@ -251,8 +252,13 @@ def shape_result(
     more_rows_available: bool,
     max_bytes: int,
     max_cell_chars: int,
+    provenance: bool = True,
 ) -> dict[str, Any]:
-    """Build the tool payload, dropping trailing rows until it fits ``max_bytes``."""
+    """Build the tool payload, dropping trailing rows until it fits ``max_bytes``.
+
+    With ``provenance`` the payload starts with the untrusted-data marker, which counts
+    towards ``max_bytes`` like everything else the client receives.
+    """
     clean_rows: list[list[Any]] = []
     # Column names are model-controlled too (SELECT 1 AS "<3000 chars>"), so they are capped like cells.
     short_columns = [_clip(c, MAX_COLUMN_NAME_CHARS) for c in columns]
@@ -272,7 +278,9 @@ def shape_result(
         reasons.append(f"cell cap: long values clipped to {max_cell_chars} chars")
 
     def payload() -> dict[str, Any]:
+        marker = {PROVENANCE_KEY: PROVENANCE_NOTICE} if provenance else {}
         return {
+            **marker,
             "columns": [name for name, _ in short_columns],
             "rows": clean_rows,
             "row_count": len(clean_rows),

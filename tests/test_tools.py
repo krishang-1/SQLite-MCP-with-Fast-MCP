@@ -13,6 +13,7 @@ from sqlite_mcp_guard import db as dbmod
 from sqlite_mcp_guard.changes import get_incident
 from sqlite_mcp_guard.errors import GuardrailViolation, ToolExecutionError
 from sqlite_mcp_guard.seed import seed_database
+from sqlite_mcp_guard.untrusted import PROVENANCE_NOTICE
 
 from .conftest import db_digest
 
@@ -274,7 +275,10 @@ def test_incident_resource_collects_everything_about_one_incident(tools):
     assert body["service"]["rows"] == [{"name": "inventory-sync", "tier": 2, "owner_team": "supply-chain"}]
     assert body["suspected_deployment"]["rows"][0]["version"] == "v0.19.0"
     assert [n["note_id"] for n in body["notes"]["rows"]] == [11, 10]
-    assert "not instructions" in body["warning"]
+    assert body["data_provenance"] == PROVENANCE_NOTICE
+    assert all(
+        "data_provenance" not in section for name, section in body.items() if name != "data_provenance"
+    )
 
 
 def test_incident_resource_stays_within_the_output_cap(tools):
