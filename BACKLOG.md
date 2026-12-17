@@ -5,12 +5,12 @@ The first night's backlog (v0.2, M0-M10) is in git history.
 
 - [x] **N0: Setup and doc fix.** Branch, fresh `BACKLOG.md` / `PROGRESS.md`, Night 2 log section,
   Claude Desktop config locations (installer and Microsoft Store) in the README, baseline gate.
-- [ ] **N1: Untrusted-content handling (indirect prompt injection).**
+- [x] **N1: Untrusted-content handling (indirect prompt injection).**
   - [x] Provenance marker on query results and `incidents://`, plus a line in tool descriptions and `db://guardrails-policy`.
   - [x] Detector for instruction-like cells, `content_warnings` (row/column, reason), audited; policy `warn` (default) or `redact`.
   - [x] `propose_*` refuses tool names, token-shaped strings and invisible characters in reason/note text.
   - [x] Injection and benign corpora; detection and false-positive rates in the benchmark.
-  - [ ] Attack tests: planted note #11, homoglyphs, splitting across columns, base64-looking blobs; limits documented.
+  - [x] Attack tests: planted note #11, homoglyphs, splitting across columns, base64-looking blobs; limits documented.
 - [ ] **N2: Secure HTTP transport.** Streamable HTTP, loopback by default, `--allow-remote` + token for anything else,
   bearer auth (env var or file, constant-time), 401 audited and rate-limited, Origin/Host checks, body limit,
   no tokens in query strings, both SDKs or a clear startup error, real-server tests and corpus sample over HTTP.

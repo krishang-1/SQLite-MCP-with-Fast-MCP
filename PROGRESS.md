@@ -4,14 +4,15 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 8 commits, pushed; CI on last push: N1c passed, N1d pending (check next iteration)
-- Tests: 878 passed (mcp 2.3.0), 878 passed (mcp 1.30.0); attack cases: 670, leaked: 0; benchmark 162 attempts, 0 leaked
-- Injection detector: detection 82.9 % (34 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. The 0 % is
-  after narrowing three patterns against that same corpus (first run: 3 of 64 flagged), so it is not a held-out rate.
-  Missed: Cyrillic homoglyphs, leetspeak, base64, letters spaced one per word, three paraphrased requests.
-- Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1a (untrusted-data marker);
-  N1b (detector for instruction-like cells); N1c (writes refuse tool names and token-shaped strings);
-  N1d (injection/benign corpora, rates in the benchmark)
+- Branch: `overnight-2026-12-17`, 10 commits, pushed; CI on last push: N1d head passed, N1e pending (check next iteration)
+- Tests: 922 passed (mcp 2.3.0), 922 passed (mcp 1.30.0); attack cases: 693, leaked: 0; benchmark 162 attempts, 0 leaked
+- Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
+  are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
+  Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
+  instructions split across rows.
+- Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1 complete: N1a (untrusted-data
+  marker), N1b (detector, `content_warnings`, warn/redact), N1c (writes refuse tool names and token-shaped strings),
+  N1d (corpora and measured rates), N1e (homoglyphs, leetspeak/spaced letters, base64, split across columns)
 - Needs Krishang: nothing yet. One open point logged for the final review: a refused propose call's arguments are
   audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file).
 - How to review (cmd.exe):
@@ -90,3 +91,17 @@ counts in the README (571/156/143 -> 670/162/149). Gate: 878 passed under mcp 2.
 Odd: ruff S608 on the bench's integer-built query (one `noqa` with the reason). Files: injection_corpus.py, bench.py,
 untrusted.py, pyproject.toml, test_injection_corpus.py, benchmark, README, ARCHITECTURE, SECURITY, CHANGELOG,
 ENGINEERING_LOG.
+
+### Iteration 6: N1e disguised injections (2026-12-18)
+
+CI for the N1d head passed. Detector (`untrusted.py`) now folds Cyrillic/Greek lookalike letters (plus a reason for words
+mixing them with Latin), checks the core override phrase with digits folded and separators dropped, decodes up to 16
+base64 runs per cell and flags readable text that is itself flagged; `shape_result` scans a row's text columns joined and
+reports a split instruction once with `columns` (redact withholds every text cell of that row). Planted note #11 was
+already covered by N1b tests. New `tests/test_untrusted_disguises.py` (40 tests, 19 attack cases); `KNOWN_MISSES` down
+to the three paraphrases. Detection 34 -> 38 of 41, false positives 0 of 65. Gate: 922 passed under mcp 2.3.0 and
+1.30.0, 693 attack cases, 0 leaked, ruff/format/mypy/bench clean. Mutation check on a temp copy: 13 mutants; the decode
+cap survived the first run (timing test too loose), a counting test was added, then all 13 caught. Also fixed the stale
+attack count in the README (670 -> 693) and added a line on split warnings to `db://guardrails-policy`. Files:
+untrusted.py, guardrails.py, tools.py, test_untrusted_disguises.py, test_injection_corpus.py, benchmark, README,
+SECURITY, CHANGELOG, ENGINEERING_LOG.
