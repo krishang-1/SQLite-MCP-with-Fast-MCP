@@ -44,7 +44,18 @@ The seeder resets `incidents.db` to the demo state. The server also runs it on f
 
 ### Claude Desktop
 
-Edit `%APPDATA%\Claude\claude_desktop_config.json` and restart Claude Desktop. Use absolute paths: Claude Desktop does not start the server in your project folder.
+The reliable way to find the config file is **Settings > Developer > Edit Config** in Claude Desktop. It opens the file this install actually reads, which depends on how Claude Desktop was installed:
+
+| Install | Config file |
+|---|---|
+| Installer from claude.ai | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Microsoft Store | `%LOCALAPPDATA%\Claude-Data\<package id>\claude_desktop_config.json` (the folder name starts with `claude_`) |
+
+1. Fully quit Claude Desktop first (also from the system tray), otherwise it may overwrite your edit.
+2. **Merge** the `mcpServers` entry below into the existing file. Do not replace the file: it can hold other settings, and keys already under `mcpServers` must stay.
+3. Start Claude Desktop again.
+
+Use absolute paths: Claude Desktop does not start the server in your project folder.
 
 ```json
 {

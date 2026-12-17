@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it
+  with Settings > Developer > Edit Config, and to merge the `mcpServers` entry into the existing file with Claude Desktop fully quit.
+
 ## 0.2.0 (2026-12-16)
 
 ### Added

@@ -308,3 +308,18 @@ Hiding refusals would be worse than a large log.
   `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`, and `%APPDATA%\Claude` does not exist.
   Settings > Developer > Edit Config opens the right file whichever way Claude Desktop was installed. The README is
   not changed yet.
+
+## Night 2 (2026-12-17 to 2026-12-18, v0.3)
+
+Goal: from local demo to something deployable. Untrusted-content handling, HTTP transport, proxy mode.
+Same structure as above: architecture changes, issues, decisions, newest last.
+
+### N0: baseline
+
+- **Baseline:** 650 passed under mcp 2.3.0 and under mcp 1.30.0 (Python 3.14.3), 567 attack cases, 0 leaked. ruff,
+  ruff format, mypy strict and `bench --check` clean.
+- **Claude Desktop config path (decision):** the README documents both locations but leads with Settings > Developer >
+  Edit Config, because the Store package id in the folder name is not something the README can predict. The folder
+  name is given only as "starts with `claude_`".
+- **Gate script:** `overnight/gate.sh` (not committed) runs every gate step and prints its exit code. Reading only the
+  tail of a step's output hid whether `bench --check` had passed, so the exit code is now explicit.
