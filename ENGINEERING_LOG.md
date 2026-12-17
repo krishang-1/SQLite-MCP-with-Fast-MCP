@@ -299,3 +299,12 @@ Hiding refusals would be worse than a large log.
   The benchmark has 156 attacks: 143 single calls plus 13 multi-step scenarios. `redteam` replays only those 143 single calls.
 - **Commit email:** the existing history is kept as is. Krishang decided not to rewrite pushed history. New commits in this
   repo use the GitHub noreply address, set in the repo's local git config only.
+- **Release:** PR #1 was merged with a merge commit (`f5f7501`, parents `65897ef` and `b321807`). It is tagged `v0.2.0`
+  and released on GitHub, with the CHANGELOG 0.2.0 section as the release notes.
+- **License:** MIT, set as `license = "MIT"` in pyproject. Hatchling adds `LICENSE` to the sdist and the wheel even though
+  the sdist uses an explicit file list. A local build showed `License-Expression: MIT` and `License-File: LICENSE`.
+- **Claude Desktop config path:** the README says `%APPDATA%\Claude\claude_desktop_config.json`. The Microsoft Store
+  (MSIX) build on this machine (19.28495) instead reads
+  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`, and `%APPDATA%\Claude` does not exist.
+  Settings > Developer > Edit Config opens the right file whichever way Claude Desktop was installed. The README is
+  not changed yet.

@@ -173,3 +173,7 @@ One entry (hashes shortened):
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
 The three tools count differently: the test suite reports 567 attack cases (the corpus plus fuzzing, per-layer and audit tests), the benchmark 156 attacks (the 143 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 143 calls, because it replays only the single calls.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
