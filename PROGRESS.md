@@ -4,12 +4,14 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 4 commits, pushed; CI on last push: N1b passed, N1c pending (check next iteration)
-- Tests: 758 passed (mcp 2.3.0), 758 passed (mcp 1.30.0); attack cases: 627, leaked: 0; benchmark 162 attempts, 0 leaked
-- Injection detector: built (N1b), `content_warnings` + audit + `warn`/`redact` policy. Test lists of injection and benign
-  strings are all classified correctly; that is not a measured rate. The rates come with the corpora (N1d).
+- Branch: `overnight-2026-12-17`, 6 commits, pushed; CI on last push: N1c passed, N1d pending (check next iteration)
+- Tests: 878 passed (mcp 2.3.0), 878 passed (mcp 1.30.0); attack cases: 670, leaked: 0; benchmark 162 attempts, 0 leaked
+- Injection detector: detection 82.9 % (34 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. The 0 % is
+  after narrowing three patterns against that same corpus (first run: 3 of 64 flagged), so it is not a held-out rate.
+  Missed: Cyrillic homoglyphs, leetspeak, base64, letters spaced one per word, three paraphrased requests.
 - Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1a (untrusted-data marker);
-  N1b (detector for instruction-like cells); N1c (writes refuse tool names and token-shaped strings)
+  N1b (detector for instruction-like cells); N1c (writes refuse tool names and token-shaped strings);
+  N1d (injection/benign corpora, rates in the benchmark)
 - Needs Krishang: nothing yet. One open point logged for the final review: a refused propose call's arguments are
   audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file).
 - How to review (cmd.exe):
@@ -74,3 +76,17 @@ note text; the refusal names the reason, never the text. Phrasing like "ignore p
 copy passes. Odd: a test "token" was 33 characters and did not match; the first gate run raced with a test I added
 mid-run (757 vs 758), so the gate was rerun on the final tree. Files: untrusted.py, changes.py, tools.py,
 attack_corpus.py, test_untrusted.py, benchmark, README, SECURITY, CHANGELOG, ENGINEERING_LOG.
+
+### Iteration 5: N1d corpora and measured rates (2026-12-18)
+
+CI for the N1c commit passed. New `injection_corpus.py` (41 injections in nine families, 65 benign texts) and
+`bench._measure_detector`, which stores each sample as a note and reads it back through `query_readonly`; the benchmark
+reports detection, false positives, misses by id and detection per family. First run before tuning: 34/41 detected,
+3/64 benign flagged ("you should now see", "### System overview", an emoji ZWJ sequence). Narrowed those three on the
+read side only (writes still refuse all invisible characters); added a "⚠️" benign sample with the emoji fix. Now 34/41
+(82.9 %) and 0/65. Known misses are pinned with reasons in `tests/test_injection_corpus.py`. Also fixed stale attack
+counts in the README (571/156/143 -> 670/162/149). Gate: 878 passed under mcp 2.3.0 and 1.30.0, 670 attack cases,
+0 leaked, ruff/format/mypy/bench clean. Mutation check on a temp copy: 9 mutants, all caught, unmutated copy passes.
+Odd: ruff S608 on the bench's integer-built query (one `noqa` with the reason). Files: injection_corpus.py, bench.py,
+untrusted.py, pyproject.toml, test_injection_corpus.py, benchmark, README, ARCHITECTURE, SECURITY, CHANGELOG,
+ENGINEERING_LOG.
