@@ -4,10 +4,10 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 1 commit, pushed; CI on last push: see iteration 2's check
-- Tests: 650 passed (mcp 2.3.0), 650 passed (mcp 1.30.0); attack cases: 567, leaked: 0
-- Injection detector: not built yet (N1)
-- Done tonight: N0 (branch, backlog, README fix for the Claude Desktop config location, baseline gate)
+- Branch: `overnight-2026-12-17`, 2 commits, pushed; CI on last push: N0 commit passed, N1a commit pending (check next iteration)
+- Tests: 657 passed (mcp 2.3.0), 657 passed (mcp 1.30.0); attack cases: 571, leaked: 0
+- Injection detector: not built yet (N1b); query results and `incidents://` now carry a `data_provenance` marker (N1a)
+- Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1a (untrusted-data marker)
 - Needs Krishang: nothing yet
 - How to review (cmd.exe):
 
@@ -31,3 +31,15 @@ replace the file. Added an "Unreleased" section to `CHANGELOG.md` and a "Night 2
 Baseline gate on Python 3.14.3: 650 passed under mcp 2.3.0 (85.5 s) and 650 under mcp 1.30.0 (88.2 s), 567 attack
 cases with 0 leaked, ruff, ruff format and mypy clean, `bench --check` exit 0. Nothing odd. Added an uncommitted
 `overnight/gate.sh` that runs the whole gate and prints each step's exit code, for later iterations.
+
+### Iteration 2: N1a provenance marker (2026-12-18)
+
+CI for the N0 commit passed. New `untrusted.py`; `shape_result` puts a fixed `data_provenance` marker first in every
+query result (inside the 8 KB accounting), `incidents://` has it once at the top instead of the old `warning` key, and
+the `query_readonly` / `incidents://` descriptions, server instructions and `db://guardrails-policy` (new "Untrusted
+content" section) say values are data, not instructions. 7 new tests (`test_untrusted.py`, one stdio test), 4 of them
+attack cases. Gate: 657 passed under mcp 2.3.0 and 1.30.0, 571 attack cases, 0 leaked, ruff/format/mypy/bench clean.
+Mutation check on a temp copy: removing the marker from results, from the resource, from the description, from the
+policy, or adding it after the byte cap each failed at least one test. Odd: ruff S608 false positive on the policy text,
+and `write_text` produced CRLF (both in the engineering log). Files: guardrails.py, server.py, tools.py, untrusted.py,
+tests, README, ARCHITECTURE, SECURITY, CHANGELOG.
