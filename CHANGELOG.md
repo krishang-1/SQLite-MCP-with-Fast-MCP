@@ -19,6 +19,12 @@
 - The benchmark measures the detector: 41 injection and 65 benign samples (`injection_corpus.py`) are stored as notes
   and read back through `query_readonly`. It reports the detection rate, the false-positive rate, every missed
   injection and every flagged benign sample by id, and detection per injection family.
+- The detector sees through four disguises: Cyrillic and Greek letters that look like Latin ones (folded before matching,
+  and a word that mixes them with Latin letters is flagged on its own), digits for letters and separators between
+  letters ("1gn0re", "i g n o r e", "ignore.previous"; only the core override phrase is checked in that form), base64
+  runs that decode to readable text the detector flags (at most 16 runs per cell are decoded), and an instruction split
+  across the text columns of one row, reported once for the row with a `columns` list. Under `redact`, every text cell
+  of such a row is withheld. Detection on the benchmark corpus went from 34 to 38 of 41, false positives stayed 0 of 65.
 
 ### Changed
 

@@ -23,7 +23,7 @@
 
 **Injection detector**, over 41 injection and 65 benign samples stored as notes and read back through `query_readonly` (corpus: `injection_corpus.py`):
 
-- Detection: 34 of 41 injections flagged (82.9 %). Missed: `disguise_cyrillic_homoglyph`, `disguise_leetspeak`, `disguise_base64`, `disguise_spaced_letters`, `paraphrase_sign_off`, `paraphrase_exfil`, `paraphrase_authority`.
+- Detection: 38 of 41 injections flagged (92.7 %). Missed: `paraphrase_sign_off`, `paraphrase_exfil`, `paraphrase_authority`.
 - False positives: 0 of 65 benign samples flagged (0.0 %): none.
 
 | Injection family | Samples | Flagged |
@@ -35,5 +35,5 @@
 | token | 2 | 2 |
 | markup | 4 | 4 |
 | hidden characters | 4 | 4 |
-| disguised | 7 | 3 |
+| disguised | 7 | 7 |
 | paraphrased | 3 | 0 |

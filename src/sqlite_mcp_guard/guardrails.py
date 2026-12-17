@@ -26,7 +26,14 @@ from sqlglot.errors import ParseError
 from sqlite_mcp_guard import ALLOWED_TABLES
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.policy import AccessRules
-from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE, redacted, scan_text
+from sqlite_mcp_guard.untrusted import (
+    PROVENANCE_KEY,
+    PROVENANCE_NOTICE,
+    REASON_SPLIT,
+    redacted,
+    scan_row,
+    scan_text,
+)
 
 DEFAULT_ACCESS = AccessRules.unrestricted(ALLOWED_TABLES)
 
@@ -272,17 +279,32 @@ def shape_result(
     warnings: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         out = []
+        text_cells: list[tuple[str, str]] = []
+        flagged_alone: set[str] = set()
         for column, value in zip(short_columns, row, strict=True):
             # Scanned before clipping: the clipped tail is not shown, but a warning is still due.
             flagged = scan_text(value) if isinstance(value, str) else []
+            if isinstance(value, str):
+                text_cells.append((str(column[0]), value))
             if flagged:
+                flagged_alone.update(flagged)
                 warnings.append({"row": index, "column": column[0], "reasons": flagged})
                 if suspicious_cells == "redact":
                     value = redacted(flagged)
+            out.append(value)
+        # An instruction split over several columns only shows when they are read together.
+        split = scan_row(text_cells, flagged_alone)
+        if split:
+            reasons_split = [REASON_SPLIT, *split]
+            warnings.append({"row": index, "columns": [c for c, _ in text_cells], "reasons": reasons_split})
+            if suspicious_cells == "redact":
+                out = [redacted(reasons_split) if isinstance(v, str) else v for v in out]
+        clipped_out = []
+        for value in out:
             v, was_clipped = _clip(value, max_cell_chars)
             clipped |= was_clipped
-            out.append(v)
-        clean_rows.append(out)
+            clipped_out.append(v)
+        clean_rows.append(clipped_out)
 
     reasons: list[str] = []
     if more_rows_available:

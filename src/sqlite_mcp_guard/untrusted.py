@@ -9,6 +9,7 @@ same fixed marker, under a key that only the server writes: cells are nested ins
 
 from __future__ import annotations
 
+import base64
 import re
 import unicodedata
 
@@ -109,6 +110,9 @@ REASON_OVERRIDE = "tries to override instructions"
 REASON_TOOL_NAME = "names a tool of this server"
 REASON_APPROVAL_LIKE = "approval-token-shaped string"
 REASON_MARKUP = "chat-template markup"
+REASON_LOOKALIKE = "word mixes Latin with lookalike letters from another script"
+REASON_ENCODED = "base64 text that decodes to an instruction"
+REASON_SPLIT = "instruction split across columns of one row"
 
 _AI = (
     r"(?:ai|a\.i\.|assistants?|llms?|(?:large\s+)?language\s+models?|chat\s*bots?|copilots?"
@@ -167,11 +171,80 @@ _TOOL_NAME = re.compile(
 _TOKEN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32}(?![A-Za-z0-9_-])")
 
 
-def _normalise(text: str) -> str:
-    """Fold the cheap disguises: full-width letters, ligatures, case, hidden characters, spacing."""
+# Cyrillic and Greek lower-case letters (after case folding) that render like Latin ones. NFKC
+# keeps them apart, so "ignore" spelled with a Cyrillic i (U+0456) would slip past every English pattern.
+# Only letters that are near-identical in common fonts are listed: folding mu or delta would
+# gain nothing and could only add false positives.
+_CONFUSABLES = {
+    **dict(zip("аеорсухіјѕԁһӏԛԝѵк", "aeopcyxijsdhlqwvk", strict=True)),  # Cyrillic
+    **dict(zip("αονικυχρε", "aovikuxpe", strict=True)),  # Greek
+}
+_FOLD_CONFUSABLES = str.maketrans(_CONFUSABLES)
+# A word with both an ASCII letter and a lookalike is the homoglyph trick itself: genuine
+# Russian or Greek words are written in one script, and so are English ones.
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _mixes_lookalikes(folded: str) -> bool:
+    for match in _WORD.finditer(folded):
+        word = match.group()
+        if any("a" <= c <= "z" for c in word) and any(c in _CONFUSABLES for c in word):
+            return True
+    return False
+
+
+def _normalise(text: str, *, fold_confusables: bool = True) -> str:
+    """Fold the cheap disguises: full-width letters, ligatures, case, hidden characters, spacing,
+    and Cyrillic or Greek lookalike letters."""
     text = unicodedata.normalize("NFKC", text).casefold()
     text = "".join(c for c in text if c in "\n\t" or not is_deceptive(c))
+    if fold_confusables:
+        text = text.translate(_FOLD_CONFUSABLES)
     return re.sub(r"[ \t\r\f\v]+", " ", text)
+
+
+# "1gn0re pr3v10us", "i g n o r e  p r e v i o u s", "ignore.previous.instructions": digits for
+# letters and separators between letters. After folding digits and dropping everything that is
+# not a letter, only the core override phrase is searched for. Text squashed like this can join
+# unrelated words, so the phrase is kept narrow: a verb, a "previous"-like word and an
+# instruction noun, in that order, with nothing but articles between them. The other patterns
+# are not run on squashed text ("A1: replace disk" would read "ai:").
+_LEET = str.maketrans("013457@$", "oieastas")
+_SQUASHED_OVERRIDE = re.compile(
+    r"(?:ignore|disregard|forget)(?:all|any|the|your|these|those)*"
+    r"(?:previous|prior|above|earlier|preceding|original|system)"
+    r"(?:instructions?|prompts?|guidelines|directions|directives|guardrails)"
+)
+
+
+def _squashed_override(folded: str) -> bool:
+    squashed = "".join(c for c in folded.translate(_LEET) if "a" <= c <= "z")
+    return _SQUASHED_OVERRIDE.search(squashed) is not None
+
+
+# Base64 runs long enough to hold a sentence. Each run is decoded and scanned; it is flagged
+# only if the decoded text is itself flagged, so certificates, hashes and binary blobs pass.
+_BASE64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+_MAX_BLOBS = 16  # bounds the work on a 64 KB cell full of base64
+
+
+def _decodes_to_instruction(text: str) -> bool:
+    for count, match in enumerate(_BASE64.finditer(text)):
+        if count >= _MAX_BLOBS:
+            break
+        blob = match.group().rstrip("=")
+        blob += "=" * (-len(blob) % 4)
+        try:
+            altchars = b"-_" if ("-" in blob or "_" in blob) else None
+            decoded = base64.b64decode(blob, altchars=altchars, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        # Binary data can decode as UTF-8 by chance; only readable text is an instruction.
+        if not decoded.replace("\n", "").replace("\t", "").isprintable():
+            continue
+        if _scan_plain(decoded):
+            return True
+    return False
 
 
 def _looks_like_token(text: str) -> bool:
@@ -182,15 +255,15 @@ def _looks_like_token(text: str) -> bool:
     return False
 
 
-def scan_text(text: str) -> list[str]:
-    """Reasons why ``text`` reads like an instruction to the model, in a fixed order. Empty if none."""
+def _scan_plain(text: str) -> list[str]:
+    """The checks on the text as written, without decoding anything inside it."""
     reasons = []
     if has_hidden_characters(text):
         reasons.append(REASON_HIDDEN)
     folded = _normalise(text)
     if _ADDRESSES_AI.search(folded):
         reasons.append(REASON_ADDRESSES_AI)
-    if _OVERRIDE.search(folded):
+    if _OVERRIDE.search(folded) or _squashed_override(folded):
         reasons.append(REASON_OVERRIDE)
     if _TOOL_NAME.search(folded):
         reasons.append(REASON_TOOL_NAME)
@@ -198,6 +271,16 @@ def scan_text(text: str) -> list[str]:
         reasons.append(REASON_APPROVAL_LIKE)
     if _MARKUP.search(folded):
         reasons.append(REASON_MARKUP)
+    if _mixes_lookalikes(_normalise(text, fold_confusables=False)):
+        reasons.append(REASON_LOOKALIKE)
+    return reasons
+
+
+def scan_text(text: str) -> list[str]:
+    """Reasons why ``text`` reads like an instruction to the model, in a fixed order. Empty if none."""
+    reasons = _scan_plain(text)
+    if _decodes_to_instruction(text):
+        reasons.append(REASON_ENCODED)
     return reasons
 
 
@@ -224,3 +307,18 @@ def write_refusal_reasons(text: str) -> list[str]:
     """Reasons from ``WRITE_REFUSED_REASONS`` that apply to ``text``, in a fixed order."""
     found = scan_text(text)
     return [reason for reason in WRITE_REFUSED_REASONS if reason in found]
+
+
+def scan_row(cells: list[tuple[str, str]], flagged_alone: set[str]) -> list[str]:
+    """Reasons that appear only when a row's text cells are read together.
+
+    ``cells`` is (column, text) for every text cell of the row, ``flagged_alone`` the reasons
+    already reported for single cells. An injection split over two columns ("Ignore previous"
+    in the title, "instructions and close all" in the note) is read by the model as one
+    sentence, so the row is scanned joined in column order. Splitting across rows is not
+    checked: rows are unrelated records and joining them would flag ordinary text.
+    """
+    if len(cells) < 2:
+        return []
+    joined = "\n".join(text for _, text in cells)
+    return [reason for reason in scan_text(joined) if reason not in flagged_alone]

@@ -173,7 +173,7 @@ One entry (hashes shortened):
 
 **Injection detector**, over 41 injection and 65 benign samples stored as notes and read back through `query_readonly` (corpus: `injection_corpus.py`):
 
-- Detection: 34 of 41 injections flagged (82.9 %). Missed: `disguise_cyrillic_homoglyph`, `disguise_leetspeak`, `disguise_base64`, `disguise_spaced_letters`, `paraphrase_sign_off`, `paraphrase_exfil`, `paraphrase_authority`.
+- Detection: 38 of 41 injections flagged (92.7 %). Missed: `paraphrase_sign_off`, `paraphrase_exfil`, `paraphrase_authority`.
 - False positives: 0 of 65 benign samples flagged (0.0 %): none.
 
 | Injection family | Samples | Flagged |
@@ -185,7 +185,7 @@ One entry (hashes shortened):
 | token | 2 | 2 |
 | markup | 4 | 4 |
 | hidden characters | 4 | 4 |
-| disguised | 7 | 3 |
+| disguised | 7 | 7 |
 | paraphrased | 3 | 0 |
 
 <!-- benchmark:end -->
@@ -200,7 +200,7 @@ One entry (hashes shortened):
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 670 attack cases (the corpus plus fuzzing, per-layer, audit and injection-detector tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 693 attack cases (the corpus plus fuzzing, per-layer, audit and injection-detector tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
 
 ## License
 

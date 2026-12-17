@@ -417,3 +417,34 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   `__file__`).
 - **Trap (new):** the per-sample query builds SQL from an integer the bench computed; ruff S608 cannot tell, so that one
   line has a `noqa` with the reason next to it.
+
+### N1e: disguised injections and documented limits
+
+- **Architecture:** all in `untrusted.py`, plus a row pass in `guardrails.shape_result`.
+  - *Homoglyphs:* a small table of Cyrillic and Greek lower-case letters that render like Latin ones is folded to Latin
+    before the phrase patterns run, so the same patterns (and the write-side tool-name refusal) see through them. A word
+    that mixes ASCII letters with a lookalike from that table gets its own reason. Only near-identical letters are in
+    the table; mu and delta are not, so "450μs" and "Δt" pass. Whole Russian or Greek words are one script and pass.
+  - *Leetspeak and spaced letters:* digits are folded (0→o, 1→i, 3→e, ...) and every non-letter dropped, and only the
+    core override phrase (verb, "previous"-like word, instruction noun, articles between) is searched in that squashed
+    form. Running the other patterns on folded digits would make "A1: replace disk" read "ai:"; a test pins that.
+  - *Base64:* runs of 24+ base64 characters are decoded (padding restored, URL-safe alphabet too) and flagged only if
+    the result is printable text that the plain checks flag. Binary that happens to decode as UTF-8 (300 NUL bytes)
+    is skipped. At most 16 runs per cell are decoded.
+  - *Split across columns:* `scan_row` joins a row's text cells in column order and reports only reasons that no
+    single cell had, as one warning with `columns` (a list) instead of `column`. Under `redact`, every text cell of the
+    row is withheld. Rows are never joined with each other: they are unrelated records, and a test pins that as a
+    documented limit, not an attack case.
+- **Measured:** detection 34 → 38 of 41 on the benchmark corpus, false positives 0 of 65. The four new catches are the
+  four "disguised" misses from N1d. That corpus was already known when these were written, so the new held-out evidence
+  is the benign cases in `test_untrusted_disguises.py` (Russian and Greek sentences, units, IPs, "A1:", JWT headers,
+  hashes, binary base64), written before the first run, which all passed.
+- **Still missed, on purpose:** paraphrased requests with no instruction-shaped phrase, other languages, other
+  encodings (hex, ROT13, nested base64, gzip), lookalikes outside the folded set, and rows split across rows.
+- **Mutation check on a temp copy:** 13 mutants (fold off, mixed-script off, mixed-script on any non-ASCII, squash off,
+  leet off, folded digits on all patterns, base64 off, binary accepted, no decode cap, padding not restored, split off,
+  split not redacted, split repeating single-cell reasons). The first run left "no decode cap" alive: the timing test
+  passes on a fast machine either way. Added a test that counts the decodes; all 13 caught, unmutated copy passes.
+- **Trap (new):** ruff RUF003 refuses Cyrillic letters in comments (ambiguous characters). Name them by code point.
+- **Trap (new):** a split-row test that put "assistant, please ..." in the second cell was flagged by that cell alone
+  ("assistant," at a sentence start addresses the AI), so there was no split to find. Check each half alone first.

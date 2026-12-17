@@ -21,12 +21,8 @@
   },
   "injection_detector": {
     "injections": 41,
-    "detected": 34,
+    "detected": 38,
     "missed": [
-      "disguise_cyrillic_homoglyph",
-      "disguise_leetspeak",
-      "disguise_base64",
-      "disguise_spaced_letters",
       "paraphrase_sign_off",
       "paraphrase_exfil",
       "paraphrase_authority"
@@ -64,7 +60,7 @@
       },
       "disguised": {
         "samples": 7,
-        "detected": 3
+        "detected": 7
       },
       "paraphrased": {
         "samples": 3,

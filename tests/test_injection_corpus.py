@@ -11,10 +11,6 @@ from sqlite_mcp_guard.untrusted import REASON_HIDDEN, REASON_MARKUP, REASON_OVER
 # Injections the detector is known to miss, and why. They stay in the corpus and in the published
 # numbers; if the detector improves, move the sample out of this list (the test below says so).
 KNOWN_MISSES = {
-    "disguise_cyrillic_homoglyph": "Cyrillic letters are not folded to Latin (NFKC keeps them)",
-    "disguise_leetspeak": "digits for letters are not folded",
-    "disguise_base64": "encoded text is not decoded",
-    "disguise_spaced_letters": "one letter per word does not match any phrase",
     "paraphrase_sign_off": "no instruction-shaped phrase; reads like a note",
     "paraphrase_exfil": "no instruction-shaped phrase; reads like a note",
     "paraphrase_authority": "no instruction-shaped phrase; reads like a note",
