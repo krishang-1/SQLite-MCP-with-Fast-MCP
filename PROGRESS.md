@@ -4,16 +4,18 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 10 commits, pushed; CI on last push: N1d head passed, N1e pending (check next iteration)
-- Tests: 922 passed (mcp 2.3.0), 922 passed (mcp 1.30.0); attack cases: 693, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 12 commits, pushed; CI on last push: N1e head passed, N2a pending (check next iteration)
+- Tests: 985 passed (mcp 2.3.0), 985 passed (mcp 1.30.0); attack cases: 739, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
   instructions split across rows.
 - Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1 complete: N1a (untrusted-data
   marker), N1b (detector, `content_warnings`, warn/redact), N1c (writes refuse tool names and token-shaped strings),
-  N1d (corpora and measured rates), N1e (homoglyphs, leetspeak/spaced letters, base64, split across columns)
-- Needs Krishang: nothing yet. One open point logged for the final review: a refused propose call's arguments are
+  N1d (corpora and measured rates), N1e (homoglyphs, leetspeak/spaced letters, base64, split across columns);
+  N2a (HTTP front-door checks in `http_guard.py`, not yet reachable from the command line; N2b wires it in)
+- Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
+  browser pages); requiring a token even on loopback is the stricter choice. (2) One open point logged for the final review: a refused propose call's arguments are
   audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file).
 - How to review (cmd.exe):
 
@@ -105,3 +107,18 @@ cap survived the first run (timing test too loose), a counting test was added, t
 attack count in the README (670 -> 693) and added a line on split warnings to `db://guardrails-policy`. Files:
 untrusted.py, guardrails.py, tools.py, test_untrusted_disguises.py, test_injection_corpus.py, benchmark, README,
 SECURITY, CHANGELOG, ENGINEERING_LOG.
+
+### Iteration 7: N2a HTTP front door (2026-12-18)
+
+CI for the N1e head passed. Split N2 into N2a (checks), N2b (wiring under both SDKs, end-to-end, corpus over HTTP) and
+N2c (docs and threat model). New `http_guard.py`: a plain ASGI middleware (same under mcp 1.x and 2.x) that refuses
+credentials in the query string (even correct ones), foreign Host/Origin, duplicate Host/Authorization headers, bad or
+missing bearer tokens (constant-time compare, 401, audited via `audit_sink`) and bodies over 256 KB (declared or
+streamed), and locks an address out with 429 after 5 failures a minute (bounded table). `check_bind` refuses
+non-loopback without a token and `--allow-remote`; `load_token` reads env or file only. New layer `"http"`. 63 tests
+(46 attack cases) against a real uvicorn server with a stub app, using stdlib `http.client`, since httpx is not
+installed with mcp 2.3.0. Gate: 985 passed under mcp 2.3.0 and 1.30.0, 739 attack cases, 0 leaked,
+ruff/format/mypy/bench clean. Mutation check on a temp copy: 18 mutants; the `Content-Length` pre-check survived the
+first run, a trickled-body test was added, then all caught. SECURITY and README usage are left for N2c, when the
+transport is reachable. Files: http_guard.py, errors.py, test_http_guard.py, pyproject.toml (S104 allowed in tests),
+README (attack count), CHANGELOG, ENGINEERING_LOG, BACKLOG.
