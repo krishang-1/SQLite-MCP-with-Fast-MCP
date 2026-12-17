@@ -49,6 +49,31 @@ sequenceDiagram
     C-->>M: committed with an audit note, or stale
 ```
 
+## A request over HTTP (opt-in)
+
+stdio is the default. With `--transport http`, the SDK's streamable HTTP app is wrapped in `http_guard.py`, a plain ASGI middleware that behaves the same under mcp 1.x and 2.x. Every check runs before the SDK parses a byte; behind it, the same `GuardedTools` serve the same tools.
+
+```mermaid
+sequenceDiagram
+    participant C as HTTP client
+    participant G as http_guard.py
+    participant L as audit.py
+    participant K as SDK streamable HTTP app
+    participant T as tools.py (as over stdio)
+    Note over G: at startup: check_bind refuses a non-loopback bind<br/>without a token and --allow-remote
+    C->>G: POST /mcp
+    G->>G: no credentials in the URL, one Host, one Authorization
+    G->>G: Host names this server, Origin (if any) is this server
+    G->>G: address locked out? then 429, no token comparison
+    G->>G: bearer token, constant-time compare
+    G-->>L: 401 and every other refusal, with client address
+    G->>G: body at most 256 KB, declared and streamed
+    G->>K: the buffered request
+    K->>K: its own Host/Origin check, same lists
+    K->>T: tools/call
+    T-->>C: result with the provenance marker, capped and audited
+```
+
 ## Modules
 
 | Module | Responsibility |
@@ -60,6 +85,8 @@ sequenceDiagram
 | `db.py` | Read path: read-only connection, authorizer, bytecode check, limits |
 | `changes.py` | Registry of write actions and the write transaction |
 | `approval.py` | Single-use approval tokens |
+| `http_guard.py` | HTTP front door: bind and token checks at startup, URL credentials, Host/Origin, duplicate headers, bearer auth, lockout, body limit |
+| `http_transport.py` | Builds the SDK's HTTP app behind the guard and runs it with uvicorn |
 | `policy.py`, `config.py` | Policy file and environment variables |
 | `catalog.py` | Schema of the visible tables, with hidden columns removed |
 | `ratelimit.py` | Token bucket per tool |
@@ -86,5 +113,8 @@ sequenceDiagram
 | The server refuses to start on a bad policy | Falling back to defaults could expose what the policy was meant to hide. |
 | One confirm tool per action | The user approves by tool name in the client. |
 | The token is redeemed before anything else happens | A refusal, timeout or failed write never leaves a usable token behind. |
+| The HTTP guard is our own ASGI middleware, not the SDK's settings | The two SDK generations configure DNS-rebinding protection differently and neither does bearer auth, lockout or URL checks. One wrapper behaves the same under both and refuses before the SDK parses anything. The SDK's check stays on behind it. |
+| The HTTP token never comes from the command line | `argv` is visible to every user of the machine. There is no `--token` flag, and a test checks argparse rejects one. |
+| Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).

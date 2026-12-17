@@ -1,6 +1,6 @@
 # SQLite MCP with FastMCP: a guardrailed database server for AI assistants
 
-A Model Context Protocol (MCP) server that lets an AI assistant query a SQLite database without being able to damage it, read what it should not, or flood its own context window. It works with Claude Desktop, Claude Code and other MCP clients over stdio, and is built on the official `mcp` Python SDK (1.x and 2.x), Pydantic and sqlglot.
+A Model Context Protocol (MCP) server that lets an AI assistant query a SQLite database without being able to damage it, read what it should not, or flood its own context window. It works with Claude Desktop, Claude Code and other MCP clients over stdio, or over [token-protected HTTP](#over-http-opt-in), and is built on the official `mcp` Python SDK (1.x and 2.x), Pydantic and sqlglot.
 
 The demo database is a **DevOps incident and deployment tracker** with 60 rows. A [policy file](#use-it-with-another-database) points the server at any other SQLite database.
 
@@ -83,6 +83,39 @@ The [MCP Inspector](https://github.com/modelcontextprotocol/inspector) lets you 
 ```bat
 cd /d "C:\Projects\SQLite MCP"
 npx @modelcontextprotocol/inspector .venv\Scripts\python.exe -m sqlite_mcp_guard
+```
+
+### Over HTTP (opt-in)
+
+stdio stays the default and the safest choice: only the client that started the server can talk to it. For clients that connect to a URL, the server can serve MCP's streamable HTTP transport instead, at `http://127.0.0.1:8765/mcp` by default:
+
+```bat
+cd /d "C:\Projects\SQLite MCP"
+.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(32))" > "%USERPROFILE%\sqlite-mcp-token.txt"
+set SQLITE_MCP_HTTP_TOKEN_FILE=%USERPROFILE%\sqlite-mcp-token.txt
+.venv\Scripts\python -m sqlite_mcp_guard --transport http
+```
+
+Clients send the token as `Authorization: Bearer <token>`. In Claude Code, for example: `claude mcp add --transport http sqlite-incidents http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--transport stdio\|http` | `stdio` | Which transport to serve |
+| `--host` | `127.0.0.1` | Bind address. Anything but loopback also needs `--allow-remote` and a token |
+| `--port` | `8765` | Port |
+| `--allow-remote` | off | Permit a non-loopback `--host` |
+| `SQLITE_MCP_HTTP_TOKEN_FILE` | unset | File holding the bearer token (32-512 printable ASCII characters) |
+| `SQLITE_MCP_HTTP_TOKEN` | unset | The token itself, if a file is not practical. Set one of the two, not both |
+
+There is deliberately no `--token` flag: a command line is visible to every user of the machine. The token is never accepted in the URL either, not even when correct. On loopback the token is optional, and without one any program on this machine can call the tools; Host and Origin checks still stop web pages in a browser. Set a token anyway if other people use the machine.
+
+Before the SDK sees a request, the server refuses: credentials in the query string (400), duplicate `Host` or `Authorization` headers (400), a `Host` that does not name this server (421) or a foreign `Origin` (403), both against DNS rebinding, a missing or wrong token (401, audited), bodies over 256 KB (413), and any request from a client address that sent five bad tokens within a minute (429, until those failures are a minute old, even with the right token). Behind those checks the same guardrails apply as over stdio, and every tool call is audited the same way.
+
+**Exposing it beyond this machine** needs both `--allow-remote` and a token; the server refuses to start with only one of them. It speaks plain HTTP, so put a TLS-terminating reverse proxy in front, and read the [limitations](SECURITY.md#known-limitations) first.
+
+```bat
+set SQLITE_MCP_HTTP_TOKEN_FILE=C:\secrets\sqlite-mcp-token.txt
+.venv\Scripts\python -m sqlite_mcp_guard --transport http --host 10.0.0.5 --allow-remote
 ```
 
 ### Settings

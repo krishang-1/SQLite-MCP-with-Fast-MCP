@@ -35,6 +35,8 @@
   read the token only from `SQLITE_MCP_HTTP_TOKEN` or `SQLITE_MCP_HTTP_TOKEN_FILE` (32-512 printable ASCII characters);
   there is no `--token` flag. The SDK's own DNS-rebinding check stays on behind the guard with the same host lists.
   uvicorn's access log is off.
+  README, ARCHITECTURE and SECURITY describe the HTTP transport, its threat model and its limitations (no TLS, no auth
+  on loopback without a token, lockout shared behind a reverse proxy, no DNS name as an allowed `Host` yet).
 
 ### Changed
 

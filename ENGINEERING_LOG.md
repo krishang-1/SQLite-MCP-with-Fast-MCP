@@ -510,3 +510,18 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   the startup refusals as real subprocesses (stdout must stay empty).
 - **Trap (new):** subprocess tests that build `env` from scratch drop `PYTHONPATH`, so in a mutation copy they quietly
   test the real tree's installed package. Pass `PYTHONPATH` through.
+
+### N2c: HTTP docs and threat model
+
+- **What:** README "Over HTTP (opt-in)" (cmd.exe usage, options, what is refused with which status, remote use),
+  ARCHITECTURE (request sequence over HTTP, two module rows, three decisions), SECURITY (a second adversary: anyone
+  who can reach the port; eight threat rows; five limitations).
+- **Checked against a real run, not the code alone:** the documented token-file flow was run end to end on a spare
+  port: no token 401, right token 200 with the provenance marker in the instructions, token in the URL 400, nothing on
+  stdout, `--host 0.0.0.0` refused at startup. Two draft claims were wrong and fixed before commit: the lockout does
+  not end "when the minute is over" but when the five failures are a minute old, and the audit log does *not* record
+  the client address for tool calls over HTTP, only for refused requests.
+- **Limitations written down:** plain HTTP (TLS belongs to a reverse proxy), no auth on loopback without a token, the
+  per-address lockout shared behind a proxy or NAT (and usable to keep legitimate clients out, not to guess faster),
+  no `--allowed-host` for a DNS name in front of a remote bind, one token with no identities.
+- **No mutation check:** no code changed in this item.
