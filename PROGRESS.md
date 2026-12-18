@@ -4,8 +4,8 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 18 commits, pushed; CI on last push: N2c head passed, N3a pending (check next iteration)
-- Tests: 1095 passed (mcp 2.3.0), 1095 passed (mcp 1.30.0); attack cases: 829, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 20 commits, pushed; CI on last push: N3a head passed, N3b pending (check next iteration)
+- Tests: 1176 passed (mcp 2.3.0), 1176 passed (mcp 1.30.0); attack cases: 886, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
@@ -16,7 +16,9 @@ The first night's progress file (v0.2) is in git history.
   N2 complete: N2a (HTTP front-door checks in `http_guard.py`), N2b (`--transport http` under both SDKs, guard in front
   of the SDK app, end-to-end tests), N2c (README usage, ARCHITECTURE diagram, SECURITY threat rows and limitations).
   N3a (proxy policy file and pure decisions: tool/argument allowlists, length/regex/SQL rules, destructive, rate
-  limits, output and error caps). Next: N3b (stdio relay, `proxy` subcommand, elicitation, end-to-end tests)
+  limits, output and error caps); N3b (`sqlite-mcp-guard proxy --policy F -- <upstream...>`: raw JSON-RPC relay,
+  elicitation for destructive calls, audit, id matching both ways, crash and oversized-output handling, tested against
+  a fake upstream and with a real SDK client through the proxy in front of this server). Next: N3c (proxy docs)
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
@@ -166,3 +168,22 @@ plain identifiers are named. Gate: 1095 passed under mcp 2.3.0 and 1.30.0, 829 a
 ruff/format/mypy/bench clean. Mutation check on a temp copy: 20 mutants, all caught, unmutated copy passes. README
 attack count 752 -> 829. Files: proxy_policy.py, proxy_guard.py, errors.py, test_proxy_guard.py, proxy.example.toml,
 pyproject.toml, README, CHANGELOG, ENGINEERING_LOG, BACKLOG.
+
+### Iteration 11: N3b proxy relay (2026-12-19, about 00:00)
+
+CI for the N3a head passed (the N3a commit's own run was cancelled by the next push). New `proxy_relay.py`: reader
+threads for client stdin and upstream stdout feed one queue, all decisions and writes on the main thread; `server.main`
+dispatches `proxy ...`. `ProxyGuard` gained listing state (`filter_tools(first_page=...)`, `require_listed`,
+`forget_listing`): calls are refused until the upstream has listed the tool, again after `list_changed`, and a name
+repeated on any page is refused. New `tests/fake_upstream.py` (raw JSON-RPC server that logs what it receives and
+misbehaves on request), `tests/test_proxy_e2e.py` (65 tests: passthrough, blocked tool/argument/SQL, destructive with
+and without elicitation, timeout, forged upstream answers, upstream requests with the proxy's ids, huge and over-limit
+output, upstream error data, crash, batches, startup refusals, and a real SDK client through the proxy in front of our
+own server under both SDKs), `tests/test_proxy_relay.py` (helpers), five listing tests in `test_proxy_guard.py`.
+Gate: 1176 passed under mcp 2.3.0 and 1.30.0, 886 attack cases, 0 leaked, ruff/format/mypy/bench clean. Mutation
+check on temp copies: 24 mutants; "accept not required" survived the first run, two test cases added, then all caught.
+Two bugs found by the tests and fixed: the unbuffered upstream pipe read one byte per system call (17 MB took over
+20 s), and the proxy crashed with 0xC0000005 at exit while a reader thread was blocked on stdin (now `os._exit` after
+flushing). The e2e file takes about two minutes, since each proxy start is two Python processes; refusal tests share
+one proxy. Files: proxy_relay.py, proxy_guard.py, server.py, tests (4 files), README (attack count), CHANGELOG,
+ENGINEERING_LOG, BACKLOG.
