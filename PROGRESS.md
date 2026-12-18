@@ -4,7 +4,7 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 20 commits, pushed; CI on last push: N3a head passed, N3b pending (check next iteration)
+- Branch: `overnight-2026-12-17`, 22 commits, pushed; CI on last push: N3b head passed, N3c pending (check next iteration)
 - Tests: 1176 passed (mcp 2.3.0), 1176 passed (mcp 1.30.0); attack cases: 886, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
@@ -18,11 +18,14 @@ The first night's progress file (v0.2) is in git history.
   N3a (proxy policy file and pure decisions: tool/argument allowlists, length/regex/SQL rules, destructive, rate
   limits, output and error caps); N3b (`sqlite-mcp-guard proxy --policy F -- <upstream...>`: raw JSON-RPC relay,
   elicitation for destructive calls, audit, id matching both ways, crash and oversized-output handling, tested against
-  a fake upstream and with a real SDK client through the proxy in front of this server). Next: N3c (proxy docs)
+  a fake upstream and with a real SDK client through the proxy in front of this server); N3c (proxy docs in README,
+  ARCHITECTURE and SECURITY, checked against a real run, which also found and fixed a wrong `capped` audit flag).
+  N3 complete. Next: N4 (v0.3.0 release prep)
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
-  audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file).
+  audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file). (3) The proxy passes its whole environment to the upstream it starts (secrets included) and does not
+  scan upstream results for injections; both are documented limitations and candidates for the final review.
 - How to review (cmd.exe):
 
 ```bat
@@ -187,3 +190,16 @@ Two bugs found by the tests and fixed: the unbuffered upstream pipe read one byt
 flushing). The e2e file takes about two minutes, since each proxy start is two Python processes; refusal tests share
 one proxy. Files: proxy_relay.py, proxy_guard.py, server.py, tests (4 files), README (attack count), CHANGELOG,
 ENGINEERING_LOG, BACKLOG.
+
+### Iteration 12: N3c proxy docs (2026-12-19, about 00:40)
+
+CI for the N3b head passed. README "In front of another MCP server (guard proxy)" (cmd.exe usage, Claude Desktop entry,
+policy reference, behaviour per message), ARCHITECTURE (proxy call sequence, three module rows, four decisions), SECURITY
+(upstream as adversary in its messages, nine threat rows, eight limitations), CHANGELOG. Ran the documented setup first
+with an SDK client through `sqlite-mcp-guard.exe proxy` in front of this server (refusals, elicitation none/decline/yes,
+audit chain verified). That found: `pattern` refuses non-strings (docs now say `max_length` for numbers), `npx` must be
+`npx.cmd` on Windows, a proxied write can ask the user twice, and a bug: every forwarded result was audited with
+`"capped": true` (identity check on a freshly built envelope). Fixed in `proxy_relay.py` with an assertion in the
+passthrough test. Gate: 1176 passed under mcp 2.3.0 and 1.30.0, 886 attack cases, 0 leaked, ruff/format/mypy/bench
+clean. Mutation check on temp copies: 2 mutants (old identity check, always false), both caught; unmutated copy passes.
+Files: README, ARCHITECTURE, SECURITY, CHANGELOG, ENGINEERING_LOG, proxy_relay.py, test_proxy_e2e.py.
