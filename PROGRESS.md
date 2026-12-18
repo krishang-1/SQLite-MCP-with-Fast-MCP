@@ -4,8 +4,8 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 16 commits, pushed; CI on last push: N2b head passed, N2c pending (check next iteration)
-- Tests: 1002 passed (mcp 2.3.0), 1002 passed (mcp 1.30.0); attack cases: 752, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 18 commits, pushed; CI on last push: N2c head passed, N3a pending (check next iteration)
+- Tests: 1095 passed (mcp 2.3.0), 1095 passed (mcp 1.30.0); attack cases: 829, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
@@ -15,7 +15,8 @@ The first night's progress file (v0.2) is in git history.
   N1d (corpora and measured rates), N1e (homoglyphs, leetspeak/spaced letters, base64, split across columns);
   N2 complete: N2a (HTTP front-door checks in `http_guard.py`), N2b (`--transport http` under both SDKs, guard in front
   of the SDK app, end-to-end tests), N2c (README usage, ARCHITECTURE diagram, SECURITY threat rows and limitations).
-  Next: N3 (guard proxy mode)
+  N3a (proxy policy file and pure decisions: tool/argument allowlists, length/regex/SQL rules, destructive, rate
+  limits, output and error caps). Next: N3b (stdio relay, `proxy` subcommand, elicitation, end-to-end tests)
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
@@ -152,3 +153,16 @@ spare port before committing (401 without token, 200 with, 400 for token in URL,
 that caught two wrong draft claims (lockout duration wording, client address in tool-call audit entries), fixed.
 Gate: 1002 passed under mcp 2.3.0 and 1.30.0, 752 attack cases, 0 leaked, ruff/format/mypy/bench clean. No mutation
 check: no code changed. Short iteration (about 40 minutes left in the night), so N3 was not started.
+
+### Iteration 10: N3a proxy policy and decisions (2026-12-18)
+
+CI for the N2c head passed (the N2c commit's own run was cancelled by the next push). Split N3 into N3a (policy and
+pure decisions), N3b (stdio relay, CLI, elicitation, audit, end-to-end tests against a fake upstream) and N3c (docs).
+New `proxy_policy.py`, `proxy_guard.py`, `proxy.example.toml` (added to the sdist list) and layer `"tool allowlist"`.
+Decided the relay will speak raw JSON-RPC rather than use either SDK (reasons in the engineering log).
+93 new tests in `tests/test_proxy_guard.py`, 77 of them attack cases. A test caught the first draft echoing unknown
+tool and argument names back (up to 64 characters), so a model could get an injection phrase repeated to it; now only
+plain identifiers are named. Gate: 1095 passed under mcp 2.3.0 and 1.30.0, 829 attack cases, 0 leaked,
+ruff/format/mypy/bench clean. Mutation check on a temp copy: 20 mutants, all caught, unmutated copy passes. README
+attack count 752 -> 829. Files: proxy_policy.py, proxy_guard.py, errors.py, test_proxy_guard.py, proxy.example.toml,
+pyproject.toml, README, CHANGELOG, ENGINEERING_LOG, BACKLOG.
