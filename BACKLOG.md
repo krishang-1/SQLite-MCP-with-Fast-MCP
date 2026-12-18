@@ -25,6 +25,15 @@ The first night's backlog (v0.2, M0-M10) is in git history.
 - [ ] **N3: Guard proxy mode.** `sqlite-mcp-guard proxy --policy proxy.toml -- <cmd...>`: tool allowlist, per-argument
   rules (length, regex, SQL via the validator), destructive tools need elicitation, rate limits and audit, output caps.
   Tests against a fake upstream server.
+  - [x] N3a: proxy policy file (`proxy_policy.py`, `proxy.example.toml`) and pure decisions (`proxy_guard.py`): tool and
+    argument allowlists, length/regex/SQL rules, destructive from policy or upstream hint, rate limits, output and
+    error caps on the wire bytes. Unit and attack tests.
+  - [ ] N3b: stdio relay (raw JSON-RPC, upstream subprocess), `sqlite-mcp-guard proxy --policy F -- <cmd...>`,
+    elicitation for destructive tools (refuse if the client cannot ask), audit of every call, upstream crash handling.
+    End-to-end tests against a fake upstream: passthrough, blocked tool, blocked argument, SQL attack, destructive,
+    crash, huge result.
+  - [ ] N3c: README usage (cmd.exe), ARCHITECTURE diagram, SECURITY threat rows and limitations (no column rules or
+    engine layer for SQL arguments, policy regex ReDoS is the author's, resources and prompts pass through unchanged).
 - [ ] **N4: v0.3.0 release prep (no tag, no release).** Version, CHANGELOG, ARCHITECTURE diagrams, SECURITY threat model,
   README, regenerated benchmark, `docs/pr-v0.3.0.md`.
 - [ ] **Final: adversarial review** of HTTP auth, proxy and detector. Fixes with tests, morning summary, `overnight/STOP`.

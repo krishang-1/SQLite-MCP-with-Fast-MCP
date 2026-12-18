@@ -39,7 +39,7 @@ packages = ["src/sqlite_mcp_guard"]
 
 [tool.hatch.build.targets.sdist]
 # An explicit list, so that local files (databases, logs, notes) can never end up in a release.
-include = ["/src", "/tests", "/benchmark", "/docs", "/scripts", "/*.md", "/policy.example.toml", "/uv.lock"]
+include = ["/src", "/tests", "/benchmark", "/docs", "/scripts", "/*.md", "/policy.example.toml", "/proxy.example.toml", "/uv.lock"]
 exclude = ["/OVERNIGHT_PROMPT.md", "/PROGRESS.md", "/BACKLOG.md"]
 
 [tool.ruff]

@@ -525,3 +525,43 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   per-address lockout shared behind a proxy or NAT (and usable to keep legitimate clients out, not to guess faster),
   no `--allowed-host` for a DNS name in front of a remote bind, one token with no identities.
 - **No mutation check:** no code changed in this item.
+
+### N3a: proxy policy and decisions, before any relay uses them
+
+- **Split:** N3 is three items. N3a (this) is the policy file and the pure decision engine; N3b is the stdio relay,
+  the `proxy` subcommand, elicitation, audit and end-to-end tests against a fake upstream; N3c is the docs.
+- **Architecture:** `proxy_policy.py` (pydantic models, strict, `extra="forbid"`, same loading path as the server
+  policy) and `proxy_guard.py` (`ProxyGuard.filter_tools`, `check_call`, `cap_response`, and `wire_bytes`, the one
+  serialisation the relay will use, so the cap is measured on the bytes actually written). No I/O in either.
+- **Decision: the relay will speak raw JSON-RPC, not use the SDK.** A proxy only has to look inside `tools/list` and
+  `tools/call` and pass everything else through. Raw newline-delimited JSON-RPC behaves the same under mcp 1.x and 2.x,
+  passes resources and prompts through unchanged without re-modelling them, and keeps the proxy from depending on
+  either SDK's server or client internals. The cost: the relay has to match ids and send its own elicitation request.
+- **Decisions on the rules:**
+  - Arguments are an allowlist too. An upstream may accept parameters the policy author never looked at, so an
+    argument without a rule is refused, and a rule with no options still caps the length at 4000 characters.
+  - `pattern` uses `re.fullmatch`. With `re.match`, `^[0-9]+$` accepts `"123\n"`; a test pins it, and a mutant using
+    `match` fails it. `[0-9]` rather than `\d` in the example, because `\d` accepts Arabic-Indic digits (tested).
+  - `sql_tables` gets the AST validator with an unrestricted column rule for those tables. The proxy does not know the
+    upstream's schema, so there are no column rules and no engine authorizer here: the upstream's own database
+    layer still matters. To be written into SECURITY in N3c.
+  - Destructive: the policy can add caution, not remove it. An upstream `destructiveHint: true` makes the tool
+    destructive even if the policy says false. Only an explicit `true` counts; the MCP default for tools without
+    annotations is "may be destructive", and honouring that would ask the user about every unannotated tool.
+  - A name listed twice by the upstream is hidden: which copy the client would show is undefined.
+  - Unknown tool names share the `"*"` bucket. A bucket per invented name would grow the limiter without bound and give
+    each new name a fresh burst; a test pins the bucket count at 1.
+  - Upstream errors keep `code` (if it is an int and not a bool) and a clipped message; `data` is dropped because
+    servers put tracebacks and paths there. An oversized result keeps as much leading text as fits (binary search on the
+    wire size), marks non-text items as omitted and drops `structuredContent` and `_meta`, because they cannot be
+    clipped consistently.
+- **Found by a test:** the first draft quoted unknown tool and argument names back, clipped to 64 characters. A model
+  could then get an injection phrase repeated to it as the refusal text. Names are now echoed only when they are plain
+  identifiers (`[A-Za-z0-9_.-]{1,64}`).
+- **Known limit:** `pattern` is the policy author's regex and Python's `re` has no timeout, so a catastrophic pattern is
+  the author's ReDoS. Argument length is checked before the pattern runs, which bounds it. For SECURITY in N3c.
+- **Mutation check on a temp copy:** 20 mutants (duplicate names shown, destructive hint ignored, bucket per name,
+  no rate limit, non-object arguments, unknown arguments allowed, required ignored, length ignored, `match` for
+  `fullmatch`, SQL not validated, policy destructive ignored, never cap, error `data` kept, error not clipped, cap keeps
+  too little, validator layer lost, names echoed, three policy checks), all caught. The unmutated copy passes and
+  imports from the copy.

@@ -1,0 +1,37 @@
+# Example policy for the guard proxy (sqlite-mcp-guard proxy --policy proxy.toml -- <upstream>).
+#
+# Everything is an allowlist: a tool not named under [tools] is hidden and refused, and an
+# argument not named under its tool is refused. Every argument is capped at 4000 characters
+# unless max_length says otherwise. The proxy refuses to start if this file has a mistake.
+
+[proxy]
+max_output_bytes = 8192      # what one tool result may take on the wire, envelope included
+max_error_chars = 500        # upstream error messages are clipped, and their data dropped
+destructive = "elicit"       # "elicit": ask the user through the client; "refuse": never forward
+elicitation_timeout_s = 300.0
+
+# A read tool whose argument is SQL: it must be one read-only SELECT over these tables.
+[tools.run_query]
+[tools.run_query.args.sql]
+sql_tables = ["orders", "customers"]
+max_length = 2000
+required = true
+
+# A lookup with a strict format. The whole value must match (re.fullmatch).
+[tools.get_order]
+[tools.get_order.args.order_id]
+pattern = '[0-9]{1,10}'
+required = true
+
+# A tool that deletes something: forwarded only after the user says yes.
+[tools.cancel_order]
+destructive = true
+[tools.cancel_order.args.order_id]
+pattern = '[0-9]{1,10}'
+required = true
+[tools.cancel_order.args.reason]
+max_length = 300
+
+# Optional; these are the defaults. "*" covers every tool without its own entry.
+[rate_limits]
+"*" = { per_minute = 60, burst = 30 }

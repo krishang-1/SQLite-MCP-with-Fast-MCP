@@ -37,6 +37,14 @@
   uvicorn's access log is off.
   README, ARCHITECTURE and SECURITY describe the HTTP transport, its threat model and its limitations (no TLS, no auth
   on loopback without a token, lockout shared behind a reverse proxy, no DNS name as an allowed `Host` yet).
+- Guard proxy, first part (not reachable from the command line yet): `proxy_policy.py` reads a proxy policy
+  (`proxy.example.toml`) and `proxy_guard.py` decides what a proxy in front of another MCP server may pass on. Tools
+  and arguments the policy does not name are hidden or refused; every argument has a length cap (4000 characters
+  unless set); `pattern` must match the whole string; `sql_tables` runs the argument through the SQL validator with
+  that table allowlist; a tool is destructive if the policy or the upstream's `destructiveHint` says so; per-tool rate
+  limits, with invented tool names sharing one bucket; upstream results are capped on the exact bytes sent (8 KB by
+  default) and upstream errors lose `data` and are clipped. Refusals never echo argument values, and name tools or
+  arguments only when they are plain identifiers.
 
 ### Changed
 
