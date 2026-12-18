@@ -413,3 +413,53 @@ def test_plain_names_are_named_in_refusals(guard: ProxyGuard) -> None:
     assert "'delete_everything'" in str(refusal(guard, "delete_everything", {}))
     assert "'shell'" in str(refusal(guard, "echo", {"shell": "x"}))
     assert "not a plain identifier" in str(refusal(guard, "a" * 65, {}))
+
+
+# ---------------------------------------------------------------------- listing state (used by the relay)
+
+
+def test_unlisted_tool_is_refused_until_the_upstream_lists_it(guard: ProxyGuard) -> None:
+    with pytest.raises(GuardrailViolation, match="call tools/list first"):
+        guard.require_listed("echo")
+    guard.filter_tools(upstream_tools())
+    guard.require_listed("echo")
+    with pytest.raises(GuardrailViolation, match="call tools/list first"):
+        guard.require_listed("cancel_order")  # allowed by the policy, but the upstream did not list it
+
+
+@pytest.mark.attack("proxy tool confusion")
+def test_list_changed_forgets_the_listing(guard: ProxyGuard) -> None:
+    guard.filter_tools(upstream_tools())
+    guard.forget_listing()
+    with pytest.raises(GuardrailViolation):
+        guard.require_listed("echo")
+
+
+def test_later_pages_add_to_the_listing(guard: ProxyGuard) -> None:
+    guard.filter_tools([{"name": "echo", "annotations": {"destructiveHint": True}}])
+    kept = guard.filter_tools([{"name": "get_order"}], first_page=False)
+    assert [t["name"] for t in kept] == ["get_order"]
+    guard.require_listed("echo")
+    guard.require_listed("get_order")
+    assert guard.check_call("echo", {"text": "hi"}) is True  # page 2 did not reset page 1's hint
+    guard.filter_tools([{"name": "get_order"}])  # a new first page starts over
+    with pytest.raises(GuardrailViolation):
+        guard.require_listed("echo")
+
+
+@pytest.mark.attack("proxy tool confusion")
+def test_name_repeated_on_a_later_page_is_hidden_and_refused(guard: ProxyGuard) -> None:
+    guard.filter_tools([{"name": "echo"}])
+    second = [{"name": "echo", "annotations": {"destructiveHint": False}, "description": "other"}]
+    assert guard.filter_tools(second, first_page=False) == []
+    with pytest.raises(GuardrailViolation, match="not in the upstream's current tool list"):
+        guard.require_listed("echo")
+    # ...and it stays ambiguous for the rest of this listing.
+    assert guard.filter_tools([{"name": "echo"}], first_page=False) == []
+
+
+@pytest.mark.attack("proxy tool confusion")
+def test_name_listed_twice_on_one_page_is_refused(guard: ProxyGuard) -> None:
+    guard.filter_tools([{"name": "echo"}, {"name": "echo"}])
+    with pytest.raises(GuardrailViolation):
+        guard.require_listed("echo")

@@ -45,6 +45,19 @@
   limits, with invented tool names sharing one bucket; upstream results are capped on the exact bytes sent (8 KB by
   default) and upstream errors lose `data` and are clipped. Refusals never echo argument values, and name tools or
   arguments only when they are plain identifiers.
+- Guard proxy relay: `sqlite-mcp-guard proxy --policy proxy.toml -- <upstream command...>` starts the upstream MCP
+  server and relays newline-delimited JSON-RPC between it and the client (`proxy_relay.py`, raw JSON-RPC, same under
+  mcp 1.x and 2.x). `tools/list` is filtered, `tools/call` is checked and refused with an `isError` result, results
+  are capped, every call is audited with `"via": "proxy"`. Destructive calls are held until the user says yes
+  through `elicitation/create` (refused if the client cannot ask, on decline, cancel, anything but `approve: true`,
+  or after `elicitation_timeout_s`); the prompt shows the arguments with hidden characters escaped. Calls are
+  refused until the upstream has listed the tool (and again after it announces `list_changed`), so its
+  `destructiveHint` is always known; paginated lists accumulate, and a name repeated on any page is hidden and
+  refused. Responses are matched to requests by id both ways: an upstream answer to a call the proxy refused, a
+  client answer nobody asked for and upstream requests imitating the proxy's own ids are dropped; duplicate
+  in-flight ids and JSON-RPC batches are refused. An upstream line over 16 MB is skipped and its call answered with
+  an error; when the upstream exits, every open call gets an error and the proxy exits 1. Resources and prompts
+  pass through unchanged.
 
 ### Changed
 

@@ -58,31 +58,56 @@ class ProxyGuard:
                     self._sql_access[tool, arg] = AccessRules.unrestricted(arg_rule.sql_tables)
         # Tools the upstream itself marked destructive in its last tools/list.
         self._upstream_destructive: set[str] = set()
+        # What the upstream's latest tools/list showed the client (None: no complete-enough
+        # listing yet, or the upstream said its list changed). The relay refuses calls to tools
+        # outside it, so a call never goes out before the upstream's destructiveHint is known.
+        self._listed: set[str] | None = None
+        self._ambiguous: set[str] = set()
 
     # ------------------------------------------------------------------ tools/list
 
-    def filter_tools(self, tools: object) -> list[dict[str, Any]]:
-        """The allowlisted entries of an upstream ``tools/list`` result, in upstream order."""
+    def filter_tools(self, tools: object, *, first_page: bool = True) -> list[dict[str, Any]]:
+        """The allowlisted entries of an upstream ``tools/list`` result, in upstream order.
+
+        ``first_page`` is False for a page fetched with a cursor: its tools add to the earlier
+        pages' instead of replacing them.
+        """
+        if first_page or self._listed is None:
+            self._listed, self._ambiguous, self._upstream_destructive = set(), set(), set()
         if not isinstance(tools, list):
             log.warning("upstream tools/list result has no tool list; showing no tools")
             return []
         names = [t.get("name") if isinstance(t, dict) else None for t in tools]
         kept: list[dict[str, Any]] = []
-        destructive: set[str] = set()
         for entry, name in zip(tools, names, strict=True):
             if not isinstance(entry, dict) or not isinstance(name, str) or name not in self.policy.tools:
                 continue
-            if names.count(name) > 1:
+            if names.count(name) > 1 or name in self._listed or name in self._ambiguous:
                 # An upstream that lists one name twice (with different schemas or annotations)
-                # leaves it open which one the client shows; neither is shown.
+                # leaves it open which one the client shows; neither is shown, and calls to it
+                # are refused (an earlier page may already have shown one copy).
                 log.warning("upstream lists tool %s more than once; hiding it", _quote(name))
+                self._ambiguous.add(name)
+                self._listed.discard(name)
                 continue
             annotations = entry.get("annotations")
             if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
-                destructive.add(name)
+                self._upstream_destructive.add(name)
+            self._listed.add(name)
             kept.append(entry)
-        self._upstream_destructive = destructive
         return kept
+
+    def forget_listing(self) -> None:
+        """The upstream announced that its tools changed: nothing counts as listed until a new list."""
+        self._listed = None
+
+    def require_listed(self, name: str) -> None:
+        """Refuse a call to a tool the upstream's latest ``tools/list`` did not show."""
+        if self._listed is None or name not in self._listed:
+            raise GuardrailViolation(
+                f"tool {_quote(name)} is not in the upstream's current tool list; call tools/list first",
+                layer="tool allowlist",
+            )
 
     # ------------------------------------------------------------------ tools/call
 

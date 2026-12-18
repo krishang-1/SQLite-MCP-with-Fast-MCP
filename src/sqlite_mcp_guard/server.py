@@ -288,12 +288,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = _parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(
         stream=sys.stderr,
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if argv[:1] == ["proxy"]:
+        from sqlite_mcp_guard.proxy_relay import main as proxy_main
+
+        proxy_main(argv[1:])
+        return
+    args = _parse_args(argv)
     try:
         settings = Settings.from_env()
         if not settings.db_path.exists():

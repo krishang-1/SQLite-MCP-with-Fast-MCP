@@ -565,3 +565,54 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   `fullmatch`, SQL not validated, policy destructive ignored, never cap, error `data` kept, error not clipped, cap keeps
   too little, validator layer lost, names echoed, three policy checks), all caught. The unmutated copy passes and
   imports from the copy.
+
+### N3b: the proxy relay
+
+- **Shape:** `proxy_relay.py`. Two reader threads (client stdin, upstream stdout) only put lines on one queue; every
+  decision and every write happens on the main thread, so nothing but the queue is shared. `server.main` dispatches
+  `proxy ...` to it before its own argument parsing. The upstream's stderr is inherited.
+- **Decisions:**
+  - Refusals are `tools/call` results with `isError: true` and text `blocked by the guard proxy (<layer>): ...`,
+    not JSON-RPC errors: clients tend to hide protocol errors from the model, and our own server's refusals look
+    the same way. Upstream failures (crash, oversized line, JSON-RPC error) stay JSON-RPC errors.
+  - **A call is refused until the upstream has listed the tool.** Without that, a model could call a tool before
+    any `tools/list` and the upstream's `destructiveHint` would be unknown. `notifications/tools/list_changed`
+    clears the listing again until the client re-lists. Paginated lists accumulate (a cursor means "not the first
+    page"); a name repeated on any page is hidden and becomes refused for the rest of that listing, because an
+    earlier page may already have shown one copy.
+  - Responses are matched to requests in both directions. The upstream can only answer ids the client sent and the
+    proxy forwarded, so it cannot answer a call the proxy refused (a test has it send a forged answer). The client
+    can only answer ids the upstream asked, or the proxy's own elicitation ids. Those are `guard-proxy:` plus a
+    random uuid; an upstream request using the prefix is refused back to it, so it cannot get the client to answer
+    the proxy's question for it.
+  - Duplicate in-flight ids are refused (including the id of a call held for the user's answer), and JSON-RPC batches
+    are refused outright: they are one more way to slip a call past a per-message check, and current MCP revisions
+    have dropped them.
+  - Elicitation: only `action: "accept"` with `approve` exactly `true` counts. The prompt shows the arguments as JSON
+    with `ensure_ascii=True`, so a right-to-left override or zero-width character shows up as `\u202e` and cannot
+    reorder what the user reads. Timeout sends `notifications/cancelled` for the question, refuses the call, and a
+    late yes is ignored.
+  - Line limits: 1 MB per client line, 16 MB per upstream line. An oversized upstream line is skipped without being
+    held in memory; its id is read from the first 4 KB (only a plain int or string counts) and that call is answered
+    with an error. Misattributing the id can at worst answer the wrong pending call with an error, never with data.
+  - Upstream exit: every open call and every held call gets an error and an `error` audit entry; the proxy exits 1.
+  - Audit entries are the same chain as the server's (`SQLITE_MCP_AUDIT_PATH`), with `"via": "proxy"`, and a user's
+    yes is recorded as `user_approved`. A test runs a real SDK client through the proxy in front of our own server,
+    both appending to one log; the file lock keeps the chain valid.
+- **Bugs found by the tests:**
+  - `bufsize=0` on the upstream pipe made `readline` one system call per byte: a 17 MB line took over 20 s. Now
+    buffered (a mutant puts `bufsize=0` back).
+  - The proxy crashed with 0xC0000005 when exiting after the upstream died: interpreter finalisation ran while the
+    client reader thread was blocked reading stdin. `main` now flushes, shuts logging down and calls `os._exit`.
+- **Mutation check on temp copies (4 in parallel):** 24 mutants (listing not required, list_changed ignored,
+  destructive not asked, refuse policy ignored, asking without the capability, truthy approve, accept not required, no
+  timeout, unsolicited answers forwarded, upstream using the proxy's ids, batches forwarded, no cap, no filtering,
+  duplicate ids, held ids free, no escaping, crash unanswered, oversized ignored, client answers forwarded, unbuffered
+  pipe, normal exit, allowed audited as error, pages reset, cross-page duplicates). "accept not required" survived the
+  first run (no test sent `decline` with `approve: true`); two cases were added, then all caught. The unmutated copy
+  passes and imports from the copy.
+- **Test cost:** each proxy start is two Python processes importing the SDK (about 2 s each on this machine), so the
+  refusal tests share one module-scoped proxy and a fixture checks that the upstream received no call meanwhile.
+  `tests/test_proxy_e2e.py` takes about two minutes.
+- **Not done here:** no timeout on a forwarded call (a hung upstream hangs that call, as it would without the proxy),
+  no line limit on how many calls may be in flight. For N3c's limitations.
