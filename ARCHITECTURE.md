@@ -74,6 +74,37 @@ sequenceDiagram
     T-->>C: result with the provenance marker, capped and audited
 ```
 
+## A call through the guard proxy
+
+`sqlite-mcp-guard proxy --policy proxy.toml -- <upstream...>` starts another MCP server as a child process and relays newline-delimited JSON-RPC between it and the client. It speaks raw JSON-RPC rather than either SDK, so it behaves the same under mcp 1.x and 2.x, and anything it does not inspect (resources, prompts, pings, notifications) passes through unchanged. Two reader threads only queue lines; every decision and every write happens on one thread.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as proxy_relay.py
+    participant G as proxy_guard.py
+    participant L as audit.py
+    participant U as Upstream MCP server
+    Note over R: at startup: the policy must load, the audit log must be writable,<br/>the upstream must start
+    C->>R: tools/list
+    R->>U: tools/list
+    U-->>R: tools, with annotations
+    R->>G: filter to the allowlist, hide duplicate names, remember destructiveHint
+    R-->>C: filtered list
+    C->>R: tools/call(name, arguments)
+    R->>G: listed? allowed? every argument allowed and valid? SQL arguments through the validator? rate limit?
+    G-->>R: refusal (isError result, values never echoed), audited
+    opt destructive (policy or upstream hint)
+        R->>C: elicitation/create, arguments shown with hidden characters escaped
+        C-->>R: accept with approve: true, or the call is refused
+    end
+    R->>U: tools/call, under the client's id
+    U-->>R: result, matched to a forwarded id or dropped
+    R->>G: cap on the bytes that will be written
+    R->>L: audit, "via": "proxy"
+    R-->>C: result
+```
+
 ## Modules
 
 | Module | Responsibility |
@@ -87,6 +118,9 @@ sequenceDiagram
 | `approval.py` | Single-use approval tokens |
 | `http_guard.py` | HTTP front door: bind and token checks at startup, URL credentials, Host/Origin, duplicate headers, bearer auth, lockout, body limit |
 | `http_transport.py` | Builds the SDK's HTTP app behind the guard and runs it with uvicorn |
+| `proxy_policy.py` | Proxy policy file: tool and argument allowlist, argument rules, destructive tools, caps, rate limits |
+| `proxy_guard.py` | The proxy's decisions, without I/O: filtering `tools/list`, checking a `tools/call`, capping a result on its wire bytes |
+| `proxy_relay.py` | The proxy's stdio relay and command line: upstream process, id matching both ways, elicitation, audit |
 | `policy.py`, `config.py` | Policy file and environment variables |
 | `catalog.py` | Schema of the visible tables, with hidden columns removed |
 | `ratelimit.py` | Token bucket per tool |
@@ -115,6 +149,10 @@ sequenceDiagram
 | The token is redeemed before anything else happens | A refusal, timeout or failed write never leaves a usable token behind. |
 | The HTTP guard is our own ASGI middleware, not the SDK's settings | The two SDK generations configure DNS-rebinding protection differently and neither does bearer auth, lockout or URL checks. One wrapper behaves the same under both and refuses before the SDK parses anything. The SDK's check stays on behind it. |
 | The HTTP token never comes from the command line | `argv` is visible to every user of the machine. There is no `--token` flag, and a test checks argparse rejects one. |
+| The proxy relays raw JSON-RPC instead of using an SDK | It only has to look inside `tools/list` and `tools/call`. Raw messages behave the same under both SDK generations and pass resources and prompts through without re-modelling them. The cost is matching ids and sending its own elicitation request. |
+| A proxied call is refused until the upstream has listed the tool | Otherwise a model could call a tool before any `tools/list`, while its `destructiveHint` is still unknown. |
+| Proxy refusals are tool results with `isError`, not JSON-RPC errors | Clients tend to hide protocol errors from the model; this server's own refusals look the same way. Upstream failures stay JSON-RPC errors. |
+| A proxy policy can add caution but not remove it | An upstream's `destructiveHint: true` makes a tool destructive whatever the policy says. Arguments are an allowlist too, because an upstream may accept parameters the policy author never looked at. |
 | Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).

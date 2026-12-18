@@ -467,7 +467,9 @@ class Relay:
         capped = self.guard.cap_response(message)
         result = capped.get("result")
         if isinstance(result, dict):
-            truncated = capped is not message and "error" not in capped
+            # cap_response passes a result that fits on as the same object and builds a new one
+            # only when it truncates, so identity of the result (not the envelope) tells them apart.
+            truncated = result is not message.get("result")
             extra = {"via": "proxy", "capped": truncated, "upstream_is_error": result.get("isError") is True}
             self._audit(forwarded.tool, "allowed", None, forwarded.args, forwarded.started, extra=extra)
         else:

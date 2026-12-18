@@ -616,3 +616,29 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   `tests/test_proxy_e2e.py` takes about two minutes.
 - **Not done here:** no timeout on a forwarded call (a hung upstream hangs that call, as it would without the proxy),
   no line limit on how many calls may be in flight. For N3c's limitations.
+
+### N3c: proxy docs, and a wrong audit flag found by running them
+
+- **What:** README "In front of another MCP server (guard proxy)" (cmd.exe usage, a Claude Desktop entry with this
+  server behind the proxy, policy reference table, what happens to each message), ARCHITECTURE (call sequence through
+  the proxy, three module rows, four decisions), SECURITY (the upstream as an adversary in its messages but trusted as
+  a program, nine threat rows, eight limitations).
+- **Checked against a real run:** the documented setup was run with an SDK client through the installed
+  `sqlite-mcp-guard.exe proxy` in front of this server: filtered list, SQL outside `sql_tables` refused by the AST
+  validator, unknown tool and unknown argument refused, `confirm_incident_note` refused without elicitation, refused on
+  decline, forwarded on yes (and then the server's own elicitation reached the client too), audit chain verified.
+  The run changed three draft claims:
+  - **`pattern` only takes strings.** A rule with `pattern` refuses an integer (`limit: 2` was refused with "must be a
+    string"). Deliberate in N3a (matching a regex against JSON text of a number would be surprising), but my draft
+    example used `pattern` on numeric ids. The README now says to use `max_length` for numbers, and SECURITY lists
+    "no numeric ranges or types" as a limitation.
+  - **`npx` cannot be started by bare name on Windows**: the upstream runs without a shell, and `CreateProcess`
+    does not try `.cmd`. `npx.cmd` works. Documented.
+  - **A proxied write may ask the user twice** when the upstream elicits too. Documented rather than changed: the
+    proxy cannot know the upstream will ask, and asking once less is the riskier mistake.
+- **Bug found and fixed:** every forwarded result was audited with `"capped": true`. `cap_response` always returns a
+  new envelope, so the relay's `capped is not message` was always true. The relay now compares the *result* object,
+  which `cap_response` passes on unchanged when it fits. The passthrough test asserts `capped is False`; the existing
+  huge-result test still asserts `True`.
+- **Not fixed, listed as limitations:** upstream results get no provenance marker or `content_warnings` scan; the
+  upstream inherits the proxy's whole environment (secrets included). Both candidates for the final review.

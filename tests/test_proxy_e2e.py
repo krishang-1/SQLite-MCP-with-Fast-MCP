@@ -214,6 +214,8 @@ def test_passthrough_lists_only_allowlisted_tools_and_forwards_calls(proxy: Prox
     assert entries[-1]["status"] == "allowed"
     assert entries[-1]["via"] == "proxy"
     assert entries[-1]["args"] == {"text": "hello"}
+    # A result that fits is passed on as is, and the audit entry must not claim it was capped.
+    assert entries[-1]["capped"] is False
     assert proxy.close() == 0
 
 

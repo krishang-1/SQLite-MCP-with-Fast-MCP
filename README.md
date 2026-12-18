@@ -8,6 +8,7 @@ The demo database is a **DevOps incident and deployment tracker** with 60 rows. 
 - **No raw write SQL.** The only writes are two narrow actions, each behind a previewed diff and a single-use token. Clients that support elicitation ask the user directly.
 - **Hard limits:** 50 rows, 8 KB and 2 seconds per query, plus rate limits per tool.
 - **Tamper-evident audit log.** Every tool call is recorded in a hash chain, including refused ones.
+- **A guard proxy for other MCP servers.** [`sqlite-mcp-guard proxy`](#in-front-of-another-mcp-server-guard-proxy) puts a tool and argument allowlist, SQL checks, a user prompt for destructive tools, output caps, rate limits and the audit log in front of any stdio MCP server.
 - **Attacks are part of the test suite** and run in CI on Windows and Linux against both SDK generations. See the [benchmark](#security-benchmark).
 
 See it run: [a recorded session](docs/demo-transcript.md). More detail: [architecture](ARCHITECTURE.md), [threat model and limitations](SECURITY.md), [changelog](CHANGELOG.md), [engineering log](ENGINEERING_LOG.md).
@@ -117,6 +118,61 @@ Before the SDK sees a request, the server refuses: credentials in the query stri
 set SQLITE_MCP_HTTP_TOKEN_FILE=C:\secrets\sqlite-mcp-token.txt
 .venv\Scripts\python -m sqlite_mcp_guard --transport http --host 10.0.0.5 --allow-remote
 ```
+
+### In front of another MCP server (guard proxy)
+
+`sqlite-mcp-guard proxy` puts the same kind of guardrails in front of *any* stdio MCP server, not only this one. It starts the upstream server itself and sits between it and the client:
+
+```bat
+cd /d "C:\Projects\SQLite MCP"
+set SQLITE_MCP_AUDIT_PATH=C:\Projects\SQLite MCP\proxy-audit.jsonl
+.venv\Scripts\sqlite-mcp-guard proxy --policy proxy.toml -- <upstream command and its arguments>
+```
+
+Everything after `--` is the upstream's command line, run without a shell. On Windows name batch launchers in full: `npx.cmd`, not `npx`. In Claude Desktop the whole line goes into `command` and `args`; this example puts this project's own server behind the proxy:
+
+```json
+{
+  "mcpServers": {
+    "guarded-incidents": {
+      "command": "C:\\Projects\\SQLite MCP\\.venv\\Scripts\\sqlite-mcp-guard.exe",
+      "args": ["proxy", "--policy", "C:\\Projects\\SQLite MCP\\proxy.toml", "--",
+               "C:\\Projects\\SQLite MCP\\.venv\\Scripts\\python.exe", "-m", "sqlite_mcp_guard"],
+      "env": {
+        "SQLITE_MCP_DB_PATH": "C:\\Projects\\SQLite MCP\\incidents.db",
+        "SQLITE_MCP_AUDIT_PATH": "C:\\Projects\\SQLite MCP\\audit.jsonl"
+      }
+    }
+  }
+}
+```
+
+Copy [`proxy.example.toml`](proxy.example.toml) to `proxy.toml` and name the upstream's tools in it. The policy is an allowlist:
+
+| Setting | Meaning |
+|---|---|
+| `[tools.NAME]` | The model may see and call this tool. Every other tool is hidden from `tools/list` and refused |
+| `[tools.NAME.args.ARG]` | The model may pass this argument. Any other argument is refused |
+| `max_length` | Characters of a string, or of the JSON text of any other value. Default 4000 |
+| `pattern` | A regular expression the whole string must match. The value must be a string, so leave it off numeric arguments and use `max_length` |
+| `sql_tables` | The string must be one read-only `SELECT` over these tables, checked by this project's SQL validator |
+| `required` | Refuse the call when the argument is missing |
+| `destructive = true` | Ask the user before every call (see below). The upstream's own `destructiveHint: true` has the same effect; a policy cannot switch it off |
+| `[proxy] destructive` | `"elicit"` (default): ask the user through the client; `"refuse"`: never forward destructive calls |
+| `[proxy] max_output_bytes` | What one tool result may take on the wire, envelope included. Default 8192 |
+| `[proxy] max_error_chars` | Upstream error messages are clipped to this (default 500), and their `data` is dropped |
+| `[proxy] elicitation_timeout_s` | How long to wait for the user's answer. Default 300 |
+| `[rate_limits]` | Per-tool token buckets; `"*"` covers every tool without its own entry. Default 60 a minute, burst 30 |
+
+What the proxy does with each message:
+
+- **`tools/list`**: filtered to the allowlist. A name the upstream lists twice is hidden, because which copy a client would show is undefined.
+- **`tools/call`**: refused until the upstream has listed that tool (and again after it announces `notifications/tools/list_changed`, until the client lists again), so the upstream's `destructiveHint` is always known. Then the tool, every argument and the rate limit are checked. A refusal is a tool result with `isError: true` and the text `blocked by the guard proxy (<layer>): ...`; it never repeats the argument values.
+- **Destructive tools**: the call is held, and the proxy asks the user through `elicitation/create`, showing the tool name and the arguments with hidden characters escaped. Only an explicit yes forwards the call. A client without elicitation, a decline, a cancel or no answer within the timeout refuses it. If the upstream asks the user itself as well (this server does, for its `confirm_*` tools), the user is asked twice.
+- **Results**: capped at `max_output_bytes` on the bytes actually written, keeping as much leading text as fits; images and structured content are dropped from a capped result.
+- **Everything else**, including resources and prompts, passes through unchanged.
+
+Every call, forwarded or refused, is audited in the same hash-chained log as the server's, with `"via": "proxy"`. If the policy has a mistake or the upstream cannot be started, the proxy refuses to start. If the upstream exits, every open call gets an error and the proxy exits. Its limits are listed in [SECURITY.md](SECURITY.md#known-limitations).
 
 ### Settings
 

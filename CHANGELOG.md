@@ -37,7 +37,7 @@
   uvicorn's access log is off.
   README, ARCHITECTURE and SECURITY describe the HTTP transport, its threat model and its limitations (no TLS, no auth
   on loopback without a token, lockout shared behind a reverse proxy, no DNS name as an allowed `Host` yet).
-- Guard proxy, first part (not reachable from the command line yet): `proxy_policy.py` reads a proxy policy
+- Guard proxy policy and decisions: `proxy_policy.py` reads a proxy policy
   (`proxy.example.toml`) and `proxy_guard.py` decides what a proxy in front of another MCP server may pass on. Tools
   and arguments the policy does not name are hidden or refused; every argument has a length cap (4000 characters
   unless set); `pattern` must match the whole string; `sql_tables` runs the argument through the SQL validator with
@@ -58,6 +58,10 @@
   in-flight ids and JSON-RPC batches are refused. An upstream line over 16 MB is skipped and its call answered with
   an error; when the upstream exits, every open call gets an error and the proxy exits 1. Resources and prompts
   pass through unchanged.
+  README (cmd.exe and Claude Desktop usage, policy reference), ARCHITECTURE (call sequence through the proxy, three
+  modules, four decisions) and SECURITY (the upstream as an adversary in its messages, nine threat rows, eight
+  limitations) describe the proxy. The audit entry's `capped` flag is true only when a result was actually cut
+  (it was true for every forwarded result before).
 
 ### Changed
 
