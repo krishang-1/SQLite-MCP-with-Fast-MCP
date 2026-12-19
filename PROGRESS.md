@@ -4,8 +4,8 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 28 commits, pushed; CI on last push: final-review part a head passed, part b pending (check next iteration)
-- Tests: 1206 passed (mcp 2.3.0), 1206 passed (mcp 1.30.0); attack cases: 904, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 30 commits, pushed; CI on last push: part b head passed, part c pending (check next iteration)
+- Tests: 1241 passed (mcp 2.3.0), 1241 passed (mcp 1.30.0); attack cases: 925, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
@@ -21,8 +21,8 @@ The first night's progress file (v0.2) is in git history.
   a fake upstream and with a real SDK client through the proxy in front of this server); N3c (proxy docs in README,
   ARCHITECTURE and SECURITY, checked against a real run, which also found and fixed a wrong `capped` audit flag).
   N3 complete. N4 (version 0.3.0, CHANGELOG 0.3.0 section, README diagram, benchmark regenerated (unchanged),
-  PR description in `docs/pr-v0.3.0.md`). Final review, part a (HTTP front door): four weaknesses fixed; part b (proxy): three fixed, see the iteration log.
-  Next: final review part c (detector), then d (summary and `overnight/STOP`).
+  PR description in `docs/pr-v0.3.0.md`). Final review, part a (HTTP front door): four weaknesses fixed; part b (proxy): three fixed; part c (detector): a pre-existing ReDoS (450 s on one cell of line breaks) and
+  five bypasses fixed, see the iteration log. Next: final review part d (summary and `overnight/STOP`).
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
@@ -247,3 +247,18 @@ args. Not changed (logged): no re-check of the listing after the user approves, 
 ruff/format/mypy/bench clean. Mutation check on temp copies: 7 mutants, all caught, unmutated copy passes. Files:
 proxy_guard.py, proxy_relay.py, fake_upstream.py, test_proxy_e2e.py, CHANGELOG, SECURITY, README (attack count),
 docs/pr-v0.3.0.md, ENGINEERING_LOG.
+
+### Iteration 16: final review, part c: injection detector (2026-12-19, about 11:45)
+
+CI for the part-b head passed (the part-b commit's own run was cancelled by the next push). Wrote bypasses by hand and
+confirmed each passed unflagged first. Fixed in `untrusted.py`: a pre-existing ReDoS (two patterns let `\s*` cross line
+breaks from every line start; 64 KB of `\n` took 450 s on the committed code, now 0.2 s); tool names with hyphens,
+dots or camelCase (also refused on write now); "ignore the instructions above" / "forget everything you were told";
+addressing the model behind markdown or HTML markup and "Dear model,"; base64 broken into groups; and one false
+positive ("tagged as AI-generated"). My first draft added two new quadratic patterns, which the existing timing tests
+caught. New `tests/test_untrusted_review.py` (35 tests, 21 attack cases, each attack paired with ordinary text of the
+same shape). Benchmark corpus left unchanged on purpose: still 38/41 and 0/65. Gate: 1241 passed under mcp 2.3.0
+(264 s) and 1.30.0 (244 s), 925 attack cases, 0 leaked, ruff/format/mypy/bench clean. Mutation check on temp copies:
+11 mutants, all caught (one confirmed in-process because it made pytest outlast the script's timeout). Odd: an
+`rf"..."` pattern turned `{0,8}` into the literal `(0, 8)`; logged as a trap. Files: untrusted.py,
+test_untrusted_review.py, CHANGELOG, SECURITY, README (attack count), docs/pr-v0.3.0.md, ENGINEERING_LOG.
