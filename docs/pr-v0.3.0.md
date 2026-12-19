@@ -56,10 +56,21 @@ send a sample of the attack corpus over HTTP.
   forwarded without an id, and both sides must send strict JSON (no `NaN`, `Infinity` or overflowing numbers).
 - Resources and prompts pass through unchanged (documented).
 
+### 4. Adversarial review before release
+
+Each fix comes with a test that fails without it; details are in the CHANGELOG's "Security review" section.
+
+- HTTP: IPv6 lockout evasion within a /64, token length leaked by the comparison, UTF-16 and BOM token files,
+  `Content-Length` values that raised.
+- Proxy: request methods sent without an id skipped every check, lone surrogates crashed the relay, non-JSON numbers.
+- Detector: a 64 KB cell of line breaks took 450 s to scan (pre-existing ReDoS, now 0.2 s); tool names with hyphens or
+  in camelCase, "ignore the instructions above", addressing behind markdown or HTML, and base64 broken into groups
+  were missed.
+
 ## Numbers (from the gate run on this branch's final commit)
 
-- Tests: 1206 passed under mcp 2.3.0 and 1206 under mcp 1.30.0 (v0.2.0: 650). ruff, ruff format, mypy clean.
-- Attack cases in the test suite: 904 (v0.2.0: 567), 0 leaked.
+- Tests: 1241 passed under mcp 2.3.0 and 1241 under mcp 1.30.0 (v0.2.0: 650). ruff, ruff format, mypy clean.
+- Attack cases in the test suite: 925 (v0.2.0: 567), 0 leaked.
 - Benchmark: 162 attacks through the tool layer (v0.2.0: 156), 162 blocked, 0 leaked; regenerated, unchanged by
   release prep.
 - Injection detector: detection 92.7 %, false positives 0.0 % (see above for what that corpus means).

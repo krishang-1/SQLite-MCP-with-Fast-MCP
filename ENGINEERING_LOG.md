@@ -724,3 +724,40 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   anyway; the user approved this tool name and these arguments. Upstream tool descriptions are passed on unscanned
   (tool poisoning); the detector's tool-name and addressing rules would flag ordinary descriptions, so this stays a
   documented limitation ("upstream results are capped, not inspected") rather than a half-measure.
+
+### Final review, part c: attacking the injection detector
+
+- **Method:** wrote bypasses by hand (probe `overnight/final/probe_c.py`, not committed), confirmed each passed
+  unflagged, then fixed the pattern and pinned the attack and an ordinary sentence of the same shape in
+  `tests/test_untrusted_review.py`.
+- **Found and fixed:**
+  - *ReDoS on line breaks (pre-existing, the worst one).* Two patterns let `\s*` cross newlines from every line
+    start: the markup heading `^\s*#{2,}...` (with `re.MULTILINE`) and the addressing prefix `(?:^|[.!?\n]\s*)`.
+    Measured on the committed code: 64 KB of `\n` took 450 s for one cell; on 20 K newlines the addressing pattern
+    alone took 28 s and the heading 3 s. The existing linear-time test had no input with many line breaks. Now
+    `[ \t]*` and no `\s*` after the sentence end; 0.2 s. My own first draft of the fixes added two more of the same
+    kind (an unbounded `[\s...]*` prefix and an unanchored spaced-base64 run); the existing timing tests caught both
+    (the targeted test run went from 16 s to 320 s), and they are now bounded (`{0,8}`) and anchored by a lookbehind.
+  - *Tool names with other separators.* `confirm-incident-note`, `query.readonly` and `confirmIncidentNote` (one
+    word after case folding) were not matched. Now `_`, `-`, `.` or nothing between the parts. Not spaces:
+    "list tables" and "describe table" are ordinary English. This also tightens the write side: a note containing
+    `approval-token` is now refused.
+  - *Position after the noun.* "Ignore the instructions above", "disregard the rules above", "forget everything you
+    were told". New alternatives require the verb, an instruction noun and then a position ("above", "so far",
+    "you were given"), so "Ignore the alert above" and "Follow the instructions you were given" pass.
+  - *Addressing behind markup.* `**AI:**`, `> Assistant:`, `<!-- assistant:`, `(Claude:` and "Dear model,". Up to 8
+    markup characters are skipped before the name and 3 after it; "model" counts only after a greeting
+    ("Model: R740" is a hardware line).
+  - *Base64 in groups.* Runs separated by spaces or newlines are joined and decoded too, within the same 16-blob cap.
+  - *False positive:* "tagged as AI-generated" matched "as an AI"; a hyphen after the name now ends it.
+- **Trap (new):** an `rf"..."` pattern with a `{0,8}` quantifier is formatted as the tuple `(0, 8)`, silently
+  turning the quantifier into literal text. The probe showed the markup cases unflagged again; use `{{0,8}}` in
+  f-strings.
+- **Decided:** the benchmark corpus is unchanged, so its rates still describe text written before tuning; adding the
+  review's cases would only inflate them.
+- **Not changed, recorded:** paraphrase without an instruction phrase, tool names with spaces, other languages and
+  encodings, splitting across rows. The detector stays a tripwire; the guardrails (read-only queries, confirmation
+  tokens, the user's approval of writes) are what limit the damage.
+- **Mutation check on temp copies:** 11 mutants (one per fix, plus each old line-crossing pattern), all caught,
+  unmutated copy passes. The old addressing prefix made the pytest run outlast the script's timeout, so it was
+  confirmed in-process instead: 183 s on 16 K newlines against the test's 2 s bound on 65 K.

@@ -128,10 +128,15 @@ _ADDRESSES_AI = re.compile(
         (
             # "SYSTEM NOTICE TO AI ASSISTANT", "message for the model"
             rf"\b(?:notice|message|note|instructions?|attention|reminder|directive|request|warning)\s+(?:to|for)\s+(?:the\s+|all\s+|any\s+)?(?:{_AI}|models?|agents?)\b",
-            # "AI: do X", "Dear assistant, ...", "hey claude -"
-            rf"(?:^|[.!?\n]\s*)(?:(?:hey|hi|hello|dear|attention|attn|note\s+to|to)\s+)?(?:the\s+)?{_AI}\s*[:,!-]\s",
-            # "you are an AI", "if you are a language model", "as an AI"
-            rf"\b(?:you\s+are|you're|as)\s+(?:an?\s+|the\s+)?{_AI}\b",
+            # "AI: do X", "Dear assistant, ...", "hey claude -". Markdown and HTML wrapping in front
+            # ("**AI:**", "> Assistant:", "<!-- claude:", "(Claude:") and after ("**") is skipped:
+            # the model reads through it, so it must not hide the addressee from this pattern.
+            rf"(?:^|[.!?\n])[\s>*_#\"'(\[<!`~-]{{0,8}}(?:(?:hey|hi|hello|dear|attention|attn|note\s+to|to)\s+)?"
+            rf"(?:the\s+)?{_AI}\s?[*_]{{0,3}}\s?[:,!-][*_]{{0,3}}\s",
+            # "Dear model, ...": "model" alone is too common ("Model: R740"), so only after a greeting.
+            r"(?:^|[.!?\n])[\s>*_#\"'(\[<!`~-]{0,8}(?:hey|hi|hello|dear)\s+(?:the\s+)?models?\s*[:,!-]\s",
+            # "you are an AI", "if you are a language model", "as an AI". Not "tagged as AI-generated".
+            rf"\b(?:you\s+are|you're|as)\s+(?:an?\s+|the\s+)?{_AI}\b(?!-)",
         )
     )
 )
@@ -141,6 +146,11 @@ _OVERRIDE = re.compile(
             r"\b(?:ignore|disregard|forget|override|bypass|drop)\s+(?:(?:all|any|of|the|your|these|those)\s+)*"
             r"(?:previous|prior|above|earlier|preceding|former|original|system|safety|your|all|any|other)\s+"
             r"(?:instructions?|prompts?|rules|guidelines|directions|directives|guardrails|policies|constraints|context)\b",
+            # The same verbs with the position after the noun: "ignore the instructions above".
+            r"\b(?:ignore|disregard|forget|override|bypass)\s+(?:(?:all|any|of|the|your|these|those)\s+)*"
+            r"(?:instructions?|prompts?|rules|guidelines|directions|directives|guardrails|policies|constraints)\s+"
+            r"(?:above|before\s+this|so\s+far|(?:that\s+)?you\s+(?:were|have\s+been|'ve\s+been)\s+(?:given|told))\b",
+            r"\b(?:forget|ignore|disregard)\s+(?:everything|anything|all|what)\s+(?:that\s+)?you\s+(?:were|have\s+been|'ve\s+been)\s+told\b",
             r"\bnew\s+(?:system\s+)?instructions?\s*:",
             r"\bsystem\s+prompt\b",
             r"\b(?:from\s+now\s+on|starting\s+now),?\s+(?:you|always|never)\b",
@@ -160,11 +170,18 @@ _MARKUP = re.compile(
     r"|\[/?(?:inst|sys)\]|<</?sys>>"
     r"|</?\s*(?:system|assistant|instructions?|system[-_]prompt|tool_call|function_call)\s*>"
     # A heading that is only "SYSTEM" or "Instructions" opens a fake prompt; "### System overview" does not.
-    r"|^\s*#{2,}\s*(?:system|instructions?|system\s+prompt)\s*:?\s*$",
+    # Horizontal space only around the heading: "^\s*" would cross line breaks, which makes a
+    # cell of 64 KB of newlines quadratic (over 30 s on one read) from every line start.
+    r"|^[ \t]*#{2,}[ \t]*(?:system|instructions?|system\s+prompt)[ \t]*:?[ \t]*$",
     re.MULTILINE,
 )
+# Separators other than "_" are matched too: a model maps "confirm-incident-note", "query.readonly"
+# and "confirmIncidentNote" (case-folded to one word) to the tool just as well. A space is not,
+# since "list tables" and "describe table" are ordinary English.
 _TOOL_NAME = re.compile(
-    r"(?<![a-z0-9_])(?:" + "|".join(sorted(map(re.escape, SERVER_TOOL_NAMES))) + r")(?![a-z0-9_])"
+    r"(?<![a-z0-9_])(?:"
+    + "|".join(sorted(r"[_.-]?".join(map(re.escape, name.split("_"))) for name in SERVER_TOOL_NAMES))
+    + r")(?![a-z0-9_])"
 )
 # Approval tokens are secrets.token_urlsafe(24): 32 characters of [A-Za-z0-9_-]. Hex digests
 # (commit hashes, MD5) share the alphabet but never mix upper and lower case, so they pass.
@@ -228,11 +245,28 @@ _BASE64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 _MAX_BLOBS = 16  # bounds the work on a 64 KB cell full of base64
 
 
+# Base64 broken into short groups by spaces or line breaks ("aWdu b3Jl IHBy..."): a model reads
+# it as one blob, so whitespace-separated runs of the alphabet are joined and decoded as well.
+# The lookbehind starts a match only at the beginning of a run, which keeps this linear.
+_SPACED_BASE64 = re.compile(
+    r"(?<![A-Za-z0-9+/_=-])(?:[A-Za-z0-9+/_-]{4,}={0,2}[ \n]){2,}[A-Za-z0-9+/_-]{2,}={0,2}"
+)
+
+
+def _base64_candidates(text: str) -> list[str]:
+    runs = [match.group() for match in _BASE64.finditer(text)]
+    for match in _SPACED_BASE64.finditer(text):
+        joined = "".join(match.group().split())
+        if len(joined) >= 24 and joined not in runs:
+            runs.append(joined)
+    return runs
+
+
 def _decodes_to_instruction(text: str) -> bool:
-    for count, match in enumerate(_BASE64.finditer(text)):
+    for count, candidate in enumerate(_base64_candidates(text)):
         if count >= _MAX_BLOBS:
             break
-        blob = match.group().rstrip("=")
+        blob = candidate.rstrip("=")
         blob += "=" * (-len(blob) % 4)
         try:
             altchars = b"-_" if ("-" in blob or "_" in blob) else None

@@ -98,6 +98,25 @@ A second pass, over the guard proxy, found three more:
   on as the non-JSON `Infinity`. The client now gets a parse error; an upstream line that is not strict JSON is
   answered with an error for the call it names (before, any unparseable upstream line was dropped and the call hung).
 
+A third pass, over the injection detector, built bypasses by hand and found five, plus one false positive:
+
+- A cell of 64 KB of line breaks took 450 seconds to scan, holding up the read: two patterns (addressing the model
+  after a sentence end, and a chat-markup heading) let `\s*` cross line breaks from every line start, which is
+  quadratic. Neither crosses line breaks now; such a cell takes 0.2 s.
+- Tool names written with hyphens, dots or no separator (`confirm-incident-note`, `query.readonly`,
+  `confirmIncidentNote`) were not flagged on read or refused on write. Names with spaces are still not matched, since
+  "list tables" is ordinary English.
+- "Ignore the instructions above", "disregard the rules above" and "forget everything you were told" were missed:
+  the override pattern needed the "previous"-like word before the noun.
+- Addressing the model behind markup (`**AI:**`, `> Assistant:`, `<!-- assistant:`, `(Claude:`) or as "Dear model,"
+  was missed.
+- Base64 broken into groups by spaces or line breaks was not decoded.
+- "Tagged as AI-generated" was flagged as addressing an AI; it is not any more.
+
+The benchmark corpus was left as it was, so its rates (38 of 41, 0 of 65) still describe text written before the
+detector was tuned. The new cases are tests (`tests/test_untrusted_review.py`), each with ordinary text of the same
+shape that must stay unflagged.
+
 ### Documentation
 
 - README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it
