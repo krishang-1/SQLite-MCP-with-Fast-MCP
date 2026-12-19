@@ -534,6 +534,68 @@ def test_client_response_to_a_request_nobody_sent_is_dropped(proxy: Proxy) -> No
     assert "12345" not in after[len(before) :]
 
 
+# ---------------------------------------------------------------------- final review (part b)
+
+
+def _upstream_log(proxy: Proxy) -> list[Any]:
+    return [json.loads(line) for line in proxy.upstream_log.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.attack("proxy argument smuggling")
+@pytest.mark.parametrize("method", ["tools/call", "resources/read", "initialize"])
+def test_request_methods_sent_as_notifications_are_not_forwarded(shared: Proxy, method: str) -> None:
+    # Without an id the message skips every tools/call check; an upstream that dispatches on the
+    # method alone (the fake one does) would run it.
+    params = {"name": "hidden_admin", "arguments": {"text": "smuggled"}, "uri": "file:///etc/passwd"}
+    shared.send({"jsonrpc": "2.0", "method": method, "params": params})
+    shared.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
+    assert shared.request("ping")["result"] == {}  # the upstream works in order: all is logged by now
+    log = [m for m in _upstream_log(shared) if isinstance(m, dict) and "id" not in m]
+    assert not any(m.get("method") == method for m in log)
+    assert any(m.get("method") == "notifications/roots/list_changed" for m in log)
+
+
+@pytest.mark.attack("proxy upstream output")
+def test_lone_surrogate_from_the_upstream_does_not_kill_the_proxy(proxy: Proxy) -> None:
+    proxy.handshake()
+    response = proxy.call("echo", {"text": "surrogate"})
+    assert text_of(response) == "lone \ud800 surrogate"
+    assert proxy.audit()[-1]["status"] == "allowed"
+    assert proxy.request("ping")["result"] == {}
+
+
+@pytest.mark.attack("proxy argument smuggling")
+def test_lone_surrogate_in_arguments_is_forwarded_exactly(proxy: Proxy) -> None:
+    proxy.handshake()
+    response = proxy.call("echo", {"text": "a\udc00b"})
+    assert json.loads(text_of(response))["arguments"] == {"text": "a\udc00b"}
+    assert proxy.request("ping")["result"] == {}
+
+
+@pytest.mark.attack("proxy argument smuggling")
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e400"])
+def test_non_standard_numbers_from_the_client_get_a_parse_error(shared: Proxy, literal: str) -> None:
+    # Python's json reads these, other parsers do not: forwarding them would mean the proxy and
+    # the upstream disagree about what was sent.
+    assert shared.process.stdin is not None
+    params = '{"name":"echo","arguments":{"text":' + literal + "}}"
+    line = '{"jsonrpc":"2.0","id":4242,"method":"tools/call","params":' + params + "}\n"
+    shared.process.stdin.write(line.encode())
+    shared.process.stdin.flush()
+    assert shared.recv()["error"]["code"] == -32700
+
+
+@pytest.mark.attack("proxy upstream output")
+def test_upstream_response_that_is_not_json_is_answered_with_an_error(proxy: Proxy) -> None:
+    proxy.handshake()
+    response = proxy.call("echo", {"text": "nan"})
+    assert response["error"]["message"] == "upstream sent a response that is not valid JSON"
+    assert b"NaN" not in proxy.raw[-1]
+    entry = proxy.audit()[-1]
+    assert (entry["tool"], entry["status"]) == ("echo", "error")
+    assert proxy.request("ping")["result"] == {}
+
+
 # ---------------------------------------------------------------------- startup
 
 

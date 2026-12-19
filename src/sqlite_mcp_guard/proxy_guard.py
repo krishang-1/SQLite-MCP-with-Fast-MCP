@@ -35,7 +35,14 @@ _PLAIN_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 
 def wire_bytes(message: dict[str, Any]) -> bytes:
     """The exact bytes the relay writes for one JSON-RPC message (without the newline)."""
-    return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A lone surrogate ("\\ud800" in the JSON text) parses to a str UTF-8 cannot encode.
+        # Either side can send one; raising here would kill the relay. As \\u escapes the value
+        # is passed on exactly, and the size cap is still measured on these bytes.
+        return json.dumps(message, ensure_ascii=True, separators=(",", ":")).encode("ascii")
 
 
 def _quote(name: object) -> str:

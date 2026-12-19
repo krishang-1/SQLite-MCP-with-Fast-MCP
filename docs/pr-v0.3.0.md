@@ -52,13 +52,14 @@ send a sample of the attack corpus over HTTP.
 - Per-tool rate limits, the same audit chain (`"via": "proxy"`), results capped on the bytes actually sent, upstream
   error data dropped.
 - Responses matched to requests by id both ways; duplicate ids and batches refused; calls refused until the upstream
-  has listed the tool; an upstream crash answers every open call with an error.
+  has listed the tool; an upstream crash answers every open call with an error. Only `notifications/*` methods are
+  forwarded without an id, and both sides must send strict JSON (no `NaN`, `Infinity` or overflowing numbers).
 - Resources and prompts pass through unchanged (documented).
 
 ## Numbers (from the gate run on this branch's final commit)
 
-- Tests: 1196 passed under mcp 2.3.0 and 1196 under mcp 1.30.0 (v0.2.0: 650). ruff, ruff format, mypy clean.
-- Attack cases in the test suite: 894 (v0.2.0: 567), 0 leaked.
+- Tests: 1206 passed under mcp 2.3.0 and 1206 under mcp 1.30.0 (v0.2.0: 650). ruff, ruff format, mypy clean.
+- Attack cases in the test suite: 904 (v0.2.0: 567), 0 leaked.
 - Benchmark: 162 attacks through the tool layer (v0.2.0: 156), 162 blocked, 0 leaked; regenerated, unchanged by
   release prep.
 - Injection detector: detection 92.7 %, false positives 0.0 % (see above for what that corpus means).

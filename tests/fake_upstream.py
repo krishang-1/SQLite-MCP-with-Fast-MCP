@@ -10,6 +10,8 @@ prove that a refused call never reached it. The ``echo`` tool misbehaves on requ
     forge:ID       first send a response to request ID (which the client never got forwarded)
     ask            send the client a request whose id imitates the proxy's own ids
     changed        announce that the tool list changed
+    surrogate      return text holding a lone surrogate (valid JSON, not encodable as UTF-8)
+    nan            return a result holding NaN (not valid JSON; Python's json writes it anyway)
     anything else  return the arguments received, as JSON text
 """
 
@@ -56,6 +58,17 @@ def call(request_id: object, params: dict) -> None:
     elif text == "ask":
         send({"jsonrpc": "2.0", "id": "guard-proxy:0000", "method": "roots/list"})
         result(request_id, "asked")
+    elif text == "surrogate":
+        result(request_id, "lone \ud800 surrogate")
+    elif text == "nan":
+        content = [{"type": "text", "text": "n"}]
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"content": content, "structuredContent": {"v": float("nan")}},
+            }
+        )
     elif text == "changed":
         send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         result(request_id, "changed")

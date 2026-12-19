@@ -82,6 +82,23 @@ class _Held:
     deadline: float
 
 
+def _reject_constant(name: str) -> object:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if value in (float("inf"), float("-inf")):
+        raise ValueError("number out of range")
+    return value
+
+
+def _loads(line: bytes) -> object:
+    """Strict JSON: Python's json reads NaN, Infinity and 1e400 (as inf), other parsers refuse
+    them. Passing them on would let the proxy and the other side disagree about a message."""
+    return json.loads(line, parse_constant=_reject_constant, parse_float=_finite)
+
+
 def _key(request_id: object) -> str:
     # JSON text, so the request ids 1 and "1" stay distinct.
     return json.dumps(request_id, sort_keys=True)
@@ -204,7 +221,8 @@ class Relay:
             if source == "client-big":
                 self._send_client(_error(None, -32600, "request too large for the guard proxy"))
             elif source == "upstream-big":
-                self._oversized_upstream(payload)
+                log.warning("upstream sent a message over %d bytes; dropped", MAX_UPSTREAM_LINE)
+                self._unreadable_upstream(payload, "upstream response too large to read")
             elif source == "client":
                 self._from_client(payload)
             else:
@@ -236,7 +254,7 @@ class Relay:
 
     def _from_client(self, line: bytes) -> None:
         try:
-            message = json.loads(line)
+            message = _loads(line)
         except ValueError:
             self._send_client(_error(None, -32700, "parse error"))
             return
@@ -251,6 +269,11 @@ class Relay:
             self._client_response(message)
             return
         if "id" not in message:  # a notification
+            if not method.startswith("notifications/"):
+                # A request method without an id skips every tools/call check, and an upstream that
+                # dispatches on the method alone would run it. Nothing can be answered: drop it.
+                log.warning("dropping a client notification with a request method")
+                return
             self._send_upstream(message)
             return
         if not _valid_id(request_id):
@@ -417,9 +440,10 @@ class Relay:
 
     def _from_upstream(self, line: bytes) -> None:
         try:
-            message = json.loads(line)
+            message = _loads(line)
         except ValueError:
-            log.warning("dropping a line from the upstream that is not JSON")
+            # Answer the request it was meant for, if its id can be read, so the call does not hang.
+            self._unreadable_upstream(line[:_SNIFF_BYTES], "upstream sent a response that is not valid JSON")
             return
         if not isinstance(message, dict):
             log.warning("dropping a batch or non-object message from the upstream")
@@ -477,13 +501,13 @@ class Relay:
             self._audit(forwarded.tool, "error", f"upstream: {reason}", forwarded.args, forwarded.started)
         self._send_client(capped)
 
-    def _oversized_upstream(self, head: bytes) -> None:
+    def _unreadable_upstream(self, head: bytes, reason: str) -> None:
+        """An upstream line the relay cannot pass on: answer the request it names, if any."""
         request_id = _sniff_id(head)
         forwarded = self.forwarded.pop(_key(request_id), None) if request_id is not None else None
-        log.warning("upstream sent a message over %d bytes; dropped", MAX_UPSTREAM_LINE)
         if forwarded is None:
+            log.warning("dropping an upstream line: %s", reason)
             return
-        reason = "upstream response too large to read"
         if forwarded.method == "tools/call":
             self._audit(forwarded.tool, "error", reason, forwarded.args, forwarded.started)
         self._send_client(_error(request_id, -32603, reason))

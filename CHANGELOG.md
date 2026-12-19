@@ -87,6 +87,17 @@ An adversarial pass over the HTTP front door found four weaknesses; each is fixe
 - A `Content-Length` of non-ASCII digits or over 4300 digits raised inside the guard instead of being refused.
   uvicorn rejects both before the guard sees them, so this only mattered behind another ASGI server.
 
+A second pass, over the guard proxy, found three more:
+
+- A `tools/call` (or any request method) sent without an `id` was forwarded as a notification, past every check.
+  An upstream that dispatches on the method alone would run it. Client notifications are now forwarded only when
+  the method starts with `notifications/`.
+- A lone surrogate (`"\ud800"`, valid JSON) in an upstream result or in the client's arguments made the relay crash
+  while encoding the message as UTF-8. Such a message is now written with `\u` escapes, so the value passes exactly.
+- `NaN`, `Infinity` and numbers that overflow to infinity (`1e400`) were read by Python's lenient parser and written
+  on as the non-JSON `Infinity`. The client now gets a parse error; an upstream line that is not strict JSON is
+  answered with an error for the call it names (before, any unparseable upstream line was dropped and the call hung).
+
 ### Documentation
 
 - README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it

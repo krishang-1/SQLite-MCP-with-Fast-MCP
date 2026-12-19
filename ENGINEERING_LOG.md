@@ -691,3 +691,36 @@ Same structure as above: architecture changes, issues, decisions, newest last.
 - **Mutation check on a temp copy:** 9 mutants (plain compare, per-address key, no /64, no mapped fold, `isdigit` only,
   no length cap, UTF-8-only file, no UTF-16, decode error uncaught), all caught, unmutated copy passes.
 - **Trap (new):** `Path.write_text` on Windows writes CRLF. A rewrite script must use `write_bytes` or `newline="\n"`.
+
+### Final review, part b: attacking the guard proxy
+
+- **Method:** read the relay and the guard as an attacker on each side (the model through the client, a lying
+  upstream), wrote each attack as an end-to-end test against the fake upstream first, and watched it fail before
+  touching the code. The fake upstream got two new modes (`surrogate`, `nan`).
+- **Found and fixed:**
+  - *A `tools/call` without an id.* The relay forwarded every message without an `id` as a notification, unchecked.
+    A request method sent that way skipped the allowlist, argument rules, rate limit, elicitation and audit. Whether
+    an upstream runs it depends on its dispatcher: the SDKs look notifications up in a separate table, but the fake
+    upstream (dispatching on `method`, like many hand-written servers) did run `hidden_admin`. Client notifications
+    are now forwarded only for `notifications/*` methods; anything else without an id is dropped (there is nothing
+    to answer).
+  - *Lone surrogates crash the relay.* `json.loads('"\ud800"')` gives a `str` that UTF-8 cannot encode, and
+    `wire_bytes` raised `UnicodeEncodeError` on the main thread: one upstream result (or one argument) killed the
+    proxy. `wire_bytes` now falls back to `ensure_ascii=True` for such a message, which carries the value exactly and
+    keeps the size cap measured on the bytes written. The audit log was already safe (it writes ASCII JSON).
+  - *Lenient numbers.* Python's `json` reads `NaN`, `Infinity` and `1e400` (as `inf`) and writes them back as
+    `NaN`/`Infinity`, which is not JSON: the proxy and a strict peer would disagree about what was sent, and a strict
+    client would fail to parse the answer and leave the call hanging. Both directions now parse strictly. A
+    client gets a parse error. An upstream line that does not parse is answered for the request whose id can be read
+    from its first bytes (the oversized-line path, now shared), so the call no longer hangs; before, any malformed
+    upstream line was dropped silently.
+- **Tried and held:** duplicate keys in arguments (the relay forwards its own re-serialised parse, so proxy and
+  upstream see the same last value); names differing in case, whitespace or a lookalike letter (exact match against
+  the policy, hidden and refused); a tool listed again on a later page or after `list_changed` (hidden, refused until
+  re-listed); arguments the upstream's schema has but the policy lacks (refused); a non-string for a `pattern` or
+  `sql_tables` argument (refused); upstream requests with the proxy's id prefix (refused).
+- **Not changed, recorded:** an approved destructive call is forwarded without re-checking the listing, so a
+  `list_changed` between question and answer does not cancel it. An upstream that lies can do anything with a call
+  anyway; the user approved this tool name and these arguments. Upstream tool descriptions are passed on unscanned
+  (tool poisoning); the detector's tool-name and addressing rules would flag ordinary descriptions, so this stays a
+  documented limitation ("upstream results are capped, not inspected") rather than a half-measure.
