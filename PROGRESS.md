@@ -4,8 +4,8 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 24 commits, pushed; CI on last push: N3c head passed, N4 pending (check next iteration)
-- Tests: 1176 passed (mcp 2.3.0), 1176 passed (mcp 1.30.0); attack cases: 886, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 26 commits, pushed; CI on last push: N4 head passed, final-review part a pending (check next iteration)
+- Tests: 1196 passed (mcp 2.3.0), 1196 passed (mcp 1.30.0); attack cases: 894, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
@@ -21,7 +21,8 @@ The first night's progress file (v0.2) is in git history.
   a fake upstream and with a real SDK client through the proxy in front of this server); N3c (proxy docs in README,
   ARCHITECTURE and SECURITY, checked against a real run, which also found and fixed a wrong `capped` audit flag).
   N3 complete. N4 (version 0.3.0, CHANGELOG 0.3.0 section, README diagram, benchmark regenerated (unchanged),
-  PR description in `docs/pr-v0.3.0.md`). Next: final adversarial review.
+  PR description in `docs/pr-v0.3.0.md`). Final review, part a (HTTP front door): four weaknesses fixed, see the iteration log.
+  Next: final review part b (proxy), then c (detector), then d (summary and `overnight/STOP`).
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
@@ -217,3 +218,17 @@ Gate: 1176 passed under mcp 2.3.0 (340 s) and 1.30.0 (323 s), 886 attack cases, 
 clean. No mutation check: only the version string changed in code. Odd: `overnight/gate.sh` as one background job
 now takes over 10 minutes and was killed by the tool's default background limit after the mcp 2.x step; run the
 steps separately or with a longer timeout.
+
+### Iteration 14: final review, part a: HTTP front door (2026-12-19)
+
+CI for the N4 head passed. Split the final review into a (HTTP), b (proxy), c (detector), d (summary and STOP). Probed
+`HttpGuard` through ASGI directly and over a real socket. Fixed four things in `http_guard.py`, each with tests: the
+lockout counted per exact address, so an IPv6 client rotating addresses in its /64 never got locked out (now per IPv4
+address or IPv6 /64, IPv4-mapped folded); `compare_digest` on raw tokens leaked the token's length (now SHA-256 digests);
+a UTF-16 token file (PowerShell 5.1 `>`) crashed startup with a traceback and a UTF-8 BOM gave a wrong error (both
+read now); a `Content-Length` of non-ASCII digits or 5000 digits raised inside the guard (uvicorn rejects both first
+under both venvs, so not reachable as deployed). 20 new tests, 8 of them attack cases. Gate: 1196 passed under mcp
+2.3.0 and 1.30.0, 894 attack cases, 0 leaked, ruff/format/mypy/bench clean. Mutation check on a temp copy: 9 mutants,
+all caught, unmutated copy passes. Docs: CHANGELOG "Security review" section, SECURITY lockout limitation, ARCHITECTURE
+sequence, README token-file row and attack count, PR description numbers. Odd: `Path.write_text` on Windows wrote CRLF
+into `http_guard.py`; caught by git's warning and converted back before commit (logged as a trap).
