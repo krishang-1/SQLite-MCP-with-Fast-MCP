@@ -16,6 +16,8 @@ See it run: [a recorded session](docs/demo-transcript.md). More detail: [archite
 ```mermaid
 flowchart LR
     M["MCP client"] -->|stdio| A["Audit log +<br/>rate limits"]
+    M -->|"HTTP (opt-in)"| H["HTTP guard: token,<br/>Host/Origin, body limit"]
+    H --> A
     A -->|"query_readonly"| V["SQL validator"]
     V --> R[("SQLite, read-only<br/>authorizer, bytecode check,<br/>time and size limits")]
     R --> C["Output caps"]

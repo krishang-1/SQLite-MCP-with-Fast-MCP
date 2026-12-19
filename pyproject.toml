@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sqlite-mcp-guard"
-version = "0.2.0"
+version = "0.3.0"
 description = "Guardrailed SQLite MCP server: validated read-only SQL, engine-level authorizer, two-step approved writes and a tamper-evident audit log."
 readme = "README.md"
 requires-python = ">=3.11"

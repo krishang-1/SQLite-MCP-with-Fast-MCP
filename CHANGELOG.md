@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (unreleased)
+
+From local demo towards something you could deploy: database text is treated and flagged as untrusted data, an opt-in
+HTTP transport with its own front door, and a guard proxy that puts these guardrails in front of any stdio MCP server.
 
 ### Added
 

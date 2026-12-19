@@ -642,3 +642,17 @@ Same structure as above: architecture changes, issues, decisions, newest last.
   huge-result test still asserts `True`.
 - **Not fixed, listed as limitations:** upstream results get no provenance marker or `content_warnings` scan; the
   upstream inherits the proxy's whole environment (secrets included). Both candidates for the final review.
+
+### N4: v0.3.0 release prep
+
+- **Picked up a dead run.** The previous iteration bumped the version (`pyproject.toml`, `__init__.py`, `uv.lock`) and
+  then hit the API usage limit for the rest of that night; the tree was left with those three lines changed. They were
+  correct, so this run kept them and finished the item rather than restoring.
+- **What:** version 0.3.0; CHANGELOG "Unreleased" became "0.3.0 (unreleased)" with a one-paragraph summary (no date:
+  there is no tag or release yet); the README overview diagram now shows the HTTP path through the guard;
+  `docs/pr-v0.3.0.md` is the PR description for Krishang to paste. ARCHITECTURE (HTTP and proxy sequence diagrams) and
+  SECURITY (threat rows and limitations for remote clients and upstreams) were already written in N2c and N3c and were
+  re-read, not rewritten.
+- **Benchmark:** regenerated with `python -m sqlite_mcp_guard.bench`; the numbers did not move (no guardrail changed),
+  so the README section and `benchmark/` match the committed ones.
+- **No mutation check:** no code changed beyond the version string.
