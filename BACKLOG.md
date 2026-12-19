@@ -35,7 +35,7 @@ The first night's backlog (v0.2, M0-M10) is in git history.
   - [x] N3c: README usage (cmd.exe), ARCHITECTURE diagram, SECURITY threat rows and limitations (no column rules or
     engine layer for SQL arguments, policy regex ReDoS is the author's, resources and prompts pass through unchanged,
     no timeout on a forwarded call, no cap on calls in flight, calls refused until the upstream lists the tool).
-- [ ] **N4: v0.3.0 release prep (no tag, no release).** Version, CHANGELOG, ARCHITECTURE diagrams, SECURITY threat model,
+- [x] **N4: v0.3.0 release prep (no tag, no release).** Version, CHANGELOG, ARCHITECTURE diagrams, SECURITY threat model,
   README, regenerated benchmark, `docs/pr-v0.3.0.md`.
 - [ ] **Final: adversarial review** of HTTP auth, proxy and detector. Fixes with tests, morning summary, `overnight/STOP`.
 

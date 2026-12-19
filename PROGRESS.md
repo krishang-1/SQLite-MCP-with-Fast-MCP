@@ -4,7 +4,7 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 22 commits, pushed; CI on last push: N3b head passed, N3c pending (check next iteration)
+- Branch: `overnight-2026-12-17`, 24 commits, pushed; CI on last push: N3c head passed, N4 pending (check next iteration)
 - Tests: 1176 passed (mcp 2.3.0), 1176 passed (mcp 1.30.0); attack cases: 886, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
@@ -20,12 +20,14 @@ The first night's progress file (v0.2) is in git history.
   elicitation for destructive calls, audit, id matching both ways, crash and oversized-output handling, tested against
   a fake upstream and with a real SDK client through the proxy in front of this server); N3c (proxy docs in README,
   ARCHITECTURE and SECURITY, checked against a real run, which also found and fixed a wrong `capped` audit flag).
-  N3 complete. Next: N4 (v0.3.0 release prep)
+  N3 complete. N4 (version 0.3.0, CHANGELOG 0.3.0 section, README diagram, benchmark regenerated (unchanged),
+  PR description in `docs/pr-v0.3.0.md`). Next: final adversarial review.
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
   audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file). (3) The proxy passes its whole environment to the upstream it starts (secrets included) and does not
   scan upstream results for injections; both are documented limitations and candidates for the final review.
+- PR: open it yourself from `docs/pr-v0.3.0.md` (no PR, tag or release was created).
 - How to review (cmd.exe):
 
 ```bat
@@ -203,3 +205,15 @@ audit chain verified). That found: `pattern` refuses non-strings (docs now say `
 passthrough test. Gate: 1176 passed under mcp 2.3.0 and 1.30.0, 886 attack cases, 0 leaked, ruff/format/mypy/bench
 clean. Mutation check on temp copies: 2 mutants (old identity check, always false), both caught; unmutated copy passes.
 Files: README, ARCHITECTURE, SECURITY, CHANGELOG, ENGINEERING_LOG, proxy_relay.py, test_proxy_e2e.py.
+
+### Iteration 13: N4 v0.3.0 release prep (2026-12-19, about 11:00)
+
+The previous run (iteration 4 of the second runner session) bumped the version and then hit the API usage limit for
+the rest of that night, leaving three changed lines; they were correct, so this run kept them and finished N4. CI for
+the N3c head passed. CHANGELOG "Unreleased" is now "0.3.0 (unreleased)" with a summary, the README overview diagram
+shows the HTTP path through the guard, `docs/pr-v0.3.0.md` is the PR description. ARCHITECTURE and SECURITY already
+had the HTTP and proxy diagrams and threat rows from N2c/N3c. Benchmark regenerated into a temp copy: byte-identical.
+Gate: 1176 passed under mcp 2.3.0 (340 s) and 1.30.0 (323 s), 886 attack cases, 0 leaked, ruff/format/mypy/bench
+clean. No mutation check: only the version string changed in code. Odd: `overnight/gate.sh` as one background job
+now takes over 10 minutes and was killed by the tool's default background limit after the mcp 2.x step; run the
+steps separately or with a longer timeout.
