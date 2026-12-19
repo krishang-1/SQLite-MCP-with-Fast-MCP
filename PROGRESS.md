@@ -4,38 +4,52 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 30 commits, pushed; CI on last push: part b head passed, part c pending (check next iteration)
-- Tests: 1241 passed (mcp 2.3.0), 1241 passed (mcp 1.30.0); attack cases: 925, leaked: 0; benchmark 162 attempts, 0 leaked
-- Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
-  are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
+- Branch: `overnight-2026-12-17`, 31 commits ahead of `main`, pushed; CI on the part c head (`acbae99`) passed, all
+  10 jobs. The last push (this summary, docs only) starts one more run; check it with the command below.
+- Tests: 1241 passed (mcp 2.3.0), 1241 passed (mcp 1.30.0); attack cases: 925, leaked: 0; benchmark 162 attacks,
+  162 blocked, 0 leaked. ruff, ruff format, mypy and `bench --check` clean. (v0.2.0 baseline: 650 tests, 567 attack cases.)
+- Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. The
+  detector was tuned against that corpus, so these are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
-  instructions split across rows.
-- Done tonight: N0 (branch, backlog, README Claude Desktop config fix, baseline); N1 complete: N1a (untrusted-data
-  marker), N1b (detector, `content_warnings`, warn/redact), N1c (writes refuse tool names and token-shaped strings),
-  N1d (corpora and measured rates), N1e (homoglyphs, leetspeak/spaced letters, base64, split across columns);
-  N2 complete: N2a (HTTP front-door checks in `http_guard.py`), N2b (`--transport http` under both SDKs, guard in front
-  of the SDK app, end-to-end tests), N2c (README usage, ARCHITECTURE diagram, SECURITY threat rows and limitations).
-  N3a (proxy policy file and pure decisions: tool/argument allowlists, length/regex/SQL rules, destructive, rate
-  limits, output and error caps); N3b (`sqlite-mcp-guard proxy --policy F -- <upstream...>`: raw JSON-RPC relay,
-  elicitation for destructive calls, audit, id matching both ways, crash and oversized-output handling, tested against
-  a fake upstream and with a real SDK client through the proxy in front of this server); N3c (proxy docs in README,
-  ARCHITECTURE and SECURITY, checked against a real run, which also found and fixed a wrong `capped` audit flag).
-  N3 complete. N4 (version 0.3.0, CHANGELOG 0.3.0 section, README diagram, benchmark regenerated (unchanged),
-  PR description in `docs/pr-v0.3.0.md`). Final review, part a (HTTP front door): four weaknesses fixed; part b (proxy): three fixed; part c (detector): a pre-existing ReDoS (450 s on one cell of line breaks) and
-  five bypasses fixed, see the iteration log. Next: final review part d (summary and `overnight/STOP`).
-- Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
-  browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
-  SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
-  audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file). (3) The proxy passes its whole environment to the upstream it starts (secrets included) and does not
-  scan upstream results or tool descriptions for injections; documented limitations, left as they are after the final review.
-- PR: open it yourself from `docs/pr-v0.3.0.md` (no PR, tag or release was created).
+  instructions split across rows, tool names written with spaces.
+- Done tonight: all of N0-N4 and the final adversarial review.
+  - N0: branch, backlog, README fix for both Claude Desktop config locations (installer and Microsoft Store).
+  - N1: untrusted-data marker on results and `incidents://`; detector with `content_warnings` (warn or redact),
+    audited; `propose_*` refuses tool names, token-shaped strings and invisible characters; injection and benign
+    corpora with measured rates; homoglyphs, spaced letters, base64 and split-across-columns handled.
+  - N2: opt-in `--transport http` under both SDKs: loopback by default, `--allow-remote` plus token for anything
+    else, constant-time bearer auth (env var or file), 401 audited with per-address lockout, Host/Origin checks,
+    body limit, no credentials in URLs.
+  - N3: `sqlite-mcp-guard proxy --policy F -- <upstream...>`: tool and argument allowlists, length/regex/SQL rules,
+    destructive tools need elicitation, rate limits, audit, output and error caps. Tested against a fake upstream and
+    in front of this server with a real SDK client.
+  - N4: version 0.3.0, CHANGELOG, diagrams, SECURITY threat model, benchmark regenerated, `docs/pr-v0.3.0.md`.
+  - Final review: HTTP (4 fixes, including IPv6 lockout evasion and token-length timing), proxy (3 fixes, including a
+    `tools/call` without an id bypassing every check), detector (a pre-existing ReDoS, 450 s on one cell, plus five
+    bypasses). Each fix has a test that fails without it.
+  - Stretch (LLM red-team harness): not started.
+- Needs Krishang:
+  1. On loopback without a token, the HTTP transport skips auth (Host/Origin checks still stop browser pages).
+     Requiring a token even on loopback is the stricter choice; your call. Remote use needs a TLS reverse proxy in
+     front, and the per-address lockout is shared behind one (documented in SECURITY).
+  2. A refused `propose_*` call's arguments are audited in clear, so an approval token pasted into a note would
+     appear in `audit.jsonl` (single-use, 120 s lifetime, local file). Not changed; redacting token-shaped strings in
+     audit args would be a small follow-up.
+  3. The proxy passes its whole environment to the upstream it starts (secrets included) and does not scan upstream
+     results or tool descriptions for injections. Documented limitations.
+  4. Open the PR yourself from `docs/pr-v0.3.0.md`. No PR, tag or release was created. `OVERNIGHT_PROMPT.md`,
+     `overnight.bat` and `overnight/` are uncommitted runner files; delete them when you no longer want them.
 - How to review (cmd.exe):
 
 ```bat
 cd /d "C:\Projects\SQLite MCP"
+git checkout overnight-2026-12-17
+gh run list --branch overnight-2026-12-17 --limit 3
 git log --oneline main..overnight-2026-12-17
-git diff main...overnight-2026-12-17
+git diff --stat main...overnight-2026-12-17
 .venv\Scripts\python -m pytest -q
+.venv-mcp1\Scripts\python -m pytest -q
+.venv\Scripts\python -m sqlite_mcp_guard.bench --check
 ```
 
 ## Iteration log  (append one entry per run)
@@ -262,3 +276,12 @@ same shape). Benchmark corpus left unchanged on purpose: still 38/41 and 0/65. G
 11 mutants, all caught (one confirmed in-process because it made pytest outlast the script's timeout). Odd: an
 `rf"..."` pattern turned `{0,8}` into the literal `(0, 8)`; logged as a trap. Files: untrusted.py,
 test_untrusted_review.py, CHANGELOG, SECURITY, README (attack count), docs/pr-v0.3.0.md, ENGINEERING_LOG.
+
+### Iteration 17: final review, part d: morning summary and STOP (2026-12-19)
+
+CI for the part-c head passed (10 of 10 jobs). No code changed. Rewrote the morning summary, ticked the final
+review in `BACKLOG.md`, and reran the full gate on the committed tree to confirm the numbers in the summary:
+1241 passed under mcp 2.3.0 (202 s) and 1.30.0 (183 s), 925 attack cases, 0 leaked, ruff/format/mypy/bench clean.
+Left the audited-in-clear refusal arguments (Needs Krishang item 2) unchanged: with about 45 minutes left, a change
+that needs a gate run, a mutation check and docs did not fit safely beside the summary. Created `overnight/STOP`.
+The stretch item (LLM red-team harness) was not started.

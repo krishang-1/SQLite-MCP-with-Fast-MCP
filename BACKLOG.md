@@ -37,11 +37,11 @@ The first night's backlog (v0.2, M0-M10) is in git history.
     no timeout on a forwarded call, no cap on calls in flight, calls refused until the upstream lists the tool).
 - [x] **N4: v0.3.0 release prep (no tag, no release).** Version, CHANGELOG, ARCHITECTURE diagrams, SECURITY threat model,
   README, regenerated benchmark, `docs/pr-v0.3.0.md`.
-- [ ] **Final: adversarial review** of HTTP auth, proxy and detector. Fixes with tests, morning summary, `overnight/STOP`.
+- [x] **Final: adversarial review** of HTTP auth, proxy and detector. Fixes with tests, morning summary, `overnight/STOP`.
   - [x] Final-a: HTTP front door (timing, header tricks, path variants, lockout evasion, token file, Content-Length).
   - [x] Final-b: proxy (argument smuggling, schema mismatch, tool-name confusion, an upstream lying in `tools/list`).
   - [x] Final-c: detector (bypasses that can actually be constructed).
-  - [ ] Final-d: morning summary, then `overnight/STOP`.
+  - [x] Final-d: morning summary, then `overnight/STOP`.
 
 ## Stretch (only after everything above)
 
