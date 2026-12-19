@@ -64,8 +64,8 @@ sequenceDiagram
     C->>G: POST /mcp
     G->>G: no credentials in the URL, one Host, one Authorization
     G->>G: Host names this server, Origin (if any) is this server
-    G->>G: address locked out? then 429, no token comparison
-    G->>G: bearer token, constant-time compare
+    G->>G: address (IPv6: its /64) locked out? then 429, no token comparison
+    G->>G: bearer token, constant-time compare of SHA-256 digests
     G-->>L: 401 and every other refusal, with client address
     G->>G: body at most 256 KB, declared and streamed
     G->>K: the buffered request

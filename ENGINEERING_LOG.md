@@ -656,3 +656,38 @@ Same structure as above: architecture changes, issues, decisions, newest last.
 - **Benchmark:** regenerated with `python -m sqlite_mcp_guard.bench`; the numbers did not move (no guardrail changed),
   so the README section and `benchmark/` match the committed ones.
 - **No mutation check:** no code changed beyond the version string.
+
+### Final review, part a: attacking the HTTP front door
+
+- **Split:** the final review is four iterations: (a) HTTP auth, this one; (b) the proxy; (c) the detector; (d) morning
+  summary and `overnight/STOP`. Each part fixes what it finds, with a test that fails without the fix.
+- **Method:** a probe script called `HttpGuard` straight through ASGI (client addresses and headers that a loopback
+  socket or uvicorn's parser would never deliver), then the same inputs over a real socket to see which are reachable.
+- **Found and fixed:**
+  - *Lockout dodged by IPv6 rotation.* The limiter keyed on the exact address. An IPv6 host normally owns a /64 and can
+    source from any address in it, so with `--allow-remote` on a v6 address the five-failure lockout never triggered:
+    seven bad tokens from seven addresses in one /64 all got 401. Now `lockout_key` counts an IPv6 /64 as one client and
+    folds IPv4-mapped addresses (a dual-stack socket) to IPv4. The audit entry keeps the real address. The cost: clients
+    sharing a /64 share a lockout, the same trade as NAT for IPv4, documented in SECURITY.
+  - *Token length leak.* `hmac.compare_digest` returns early when lengths differ (the docs say so). Comparing SHA-256
+    digests makes every comparison 32 against 32 bytes. Not exploitable for the token's content, but free to close.
+    Tested by spying on `compare_digest` and asserting equal lengths for short, right-length and long guesses.
+  - *Token file encodings.* PowerShell 5.1's `>` writes UTF-16 with a BOM: `read_text(encoding="utf-8")` raised
+    `UnicodeDecodeError`, which `main` does not catch (it catches `HttpConfigError`), so the server died with a
+    traceback. A UTF-8 BOM (Notepad's "UTF-8 with BOM") gave the misleading "must be printable ASCII". Both decode now;
+    other bytes give a `HttpConfigError` naming the expected encodings. The README's own cmd.exe recipe was fine
+    (`>` in cmd.exe writes the console code page, ASCII here).
+  - *Content-Length that raises.* `str.isdigit()` accepts `"\u00b2"` (latin-1 byte 0xB2), which `int()` rejects, and
+    `int()` refuses strings over 4300 digits. Both raised inside the guard. Over a real socket uvicorn (h11 and
+    httptools) answers 400 first under both venvs, so this was not reachable as deployed; fixed anyway since the guard
+    is a reusable ASGI middleware.
+- **Tried and held** (probe `overnight/final/probe_held.py`, not committed): duplicate `Authorization`/`Host` (400),
+  lower-case `bearer` (accepted, as RFC 6750 allows), two spaces after the scheme (401, fail closed), `Host` with a trailing dot or without a port (421), `Origin: null` (403), token in the query string under an
+  unknown parameter name (400, the value is matched), paths other than `/mcp` (the guard wraps every path), websocket
+  scopes (closed without accepting).
+- **Not changed, recorded:** a top-level browser navigation to `http://127.0.0.1:8765/mcp` sends no `Origin` and an
+  allowed `Host`, so without a token on loopback a GET reaches the SDK. It cannot set headers such as
+  `Mcp-Session-Id` or read the answer. A `Sec-Fetch-Site` check would be a further layer; not added, not probed.
+- **Mutation check on a temp copy:** 9 mutants (plain compare, per-address key, no /64, no mapped fold, `isdigit` only,
+  no length cap, UTF-8-only file, no UTF-16, decode error uncaught), all caught, unmutated copy passes.
+- **Trap (new):** `Path.write_text` on Windows writes CRLF. A rewrite script must use `write_bytes` or `newline="\n"`.

@@ -339,3 +339,152 @@ def test_refusals_go_to_the_hash_chained_audit_log_without_the_token(tmp_path):
     assert (entry["client"], entry["http_status"]) == ("10.0.0.7", 401)
     assert TOKEN not in (tmp_path / "audit.jsonl").read_text()
     assert verify(tmp_path / "audit.jsonl").ok
+
+
+# ---------------------------------------------- final adversarial review (night 2)
+#
+# Called straight through ASGI, not over a socket: each case needs a client address or header
+# that a loopback socket or uvicorn's parser would not let a test send.
+
+
+def _asgi_status(guard: HttpGuard, headers: list[tuple[str, str]], client: str = "203.0.113.7") -> int:
+    import asyncio
+
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "client": (client, 50000),
+        "query_string": b"",
+        "headers": [(k.encode("latin-1"), v.encode("latin-1")) for k, v in headers],
+    }
+    asyncio.run(guard(scope, receive, send))
+    return sent[0]["status"]
+
+
+def _direct_guard(refusals: list | None = None) -> HttpGuard:
+    async def stub(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    config = HttpGuardConfig(
+        token=TOKEN,
+        allowed_hosts=frozenset({"127.0.0.1:1"}),
+        allowed_origins=frozenset({"http://127.0.0.1:1"}),
+        limiter=FailureLimiter(max_failures=3, window_s=60),
+    )
+    sink = (lambda *a: refusals.append(a)) if refusals is not None else (lambda *a: None)
+    return HttpGuard(stub, config, sink)
+
+
+_HOST = ("host", "127.0.0.1:1")
+_GOOD = [_HOST, ("authorization", f"Bearer {TOKEN}")]
+_BAD = [_HOST, ("authorization", "Bearer wrong-token")]
+
+
+@pytest.mark.attack("http auth")
+def test_ipv6_client_cannot_dodge_the_lockout_by_rotating_addresses_in_its_64():
+    guard = _direct_guard()
+    statuses = [_asgi_status(guard, _BAD, f"2001:db8:1:2::{i:x}") for i in range(1, 7)]
+    assert statuses == [401, 401, 401, 429, 429, 429]
+    assert _asgi_status(guard, _GOOD, "2001:db8:1:2:ffff::1") == 429
+
+
+def test_lockout_of_one_64_leaves_other_clients_alone():
+    guard = _direct_guard()
+    for i in range(3):
+        _asgi_status(guard, _BAD, f"2001:db8:1:2::{i}")
+    assert _asgi_status(guard, _GOOD, "2001:db8:1:3::1") == 200
+    assert _asgi_status(guard, _GOOD, "203.0.113.8") == 200
+
+
+@pytest.mark.attack("http auth")
+def test_ipv4_mapped_address_shares_the_ipv4_lockout():
+    guard = _direct_guard()
+    assert [_asgi_status(guard, _BAD, "198.51.100.4") for _ in range(2)] == [401, 401]
+    assert _asgi_status(guard, _BAD, "::ffff:198.51.100.4") == 401
+    assert _asgi_status(guard, _GOOD, "198.51.100.4") == 429
+
+
+def test_refusal_audit_keeps_the_real_client_address():
+    refusals: list = []
+    _asgi_status(_direct_guard(refusals), _BAD, "2001:db8:1:2::5")
+    assert refusals[0][1] == "2001:db8:1:2::5"
+
+
+@pytest.mark.parametrize(
+    ("client", "key"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+        ("fe80::1%3", "fe80::/64"),
+        ("::ffff:198.51.100.4", "198.51.100.4"),
+        ("unknown", "unknown"),
+    ],
+)
+def test_lockout_key(client, key):
+    from sqlite_mcp_guard.http_guard import lockout_key
+
+    assert lockout_key(client) == key
+
+
+@pytest.mark.attack("http auth")
+def test_token_comparison_does_not_depend_on_the_presented_length(monkeypatch):
+    import hmac
+
+    from sqlite_mcp_guard import http_guard
+
+    seen: list[tuple[int, int]] = []
+    real = hmac.compare_digest
+
+    def spy(a, b):
+        seen.append((len(a), len(b)))
+        return real(a, b)
+
+    monkeypatch.setattr(http_guard.hmac, "compare_digest", spy)
+    guard = _direct_guard()
+    for presented in ("x", "y" * len(TOKEN), "z" * 300):
+        _asgi_status(guard, [_HOST, ("authorization", f"Bearer {presented}")], "192.0.2.1")
+    # compare_digest returns early on a length mismatch: every call must compare equal lengths.
+    assert seen and all(a == b for a, b in seen)
+    assert len({a for a, _ in seen}) == 1
+
+
+@pytest.mark.attack("http resource exhaustion")
+@pytest.mark.parametrize("declared", ["\u00b2", "1" * 5000, "12\u00b3", "+12", "1_000"])
+def test_malformed_content_length_is_refused_not_raised(declared):
+    assert _asgi_status(_direct_guard(), [*_GOOD, ("content-length", declared)]) == 413
+
+
+def test_ordinary_content_length_passes_the_direct_guard():
+    assert _asgi_status(_direct_guard(), [*_GOOD, ("content-length", "2")]) == 200
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [
+        lambda t: (t + "\r\n").encode("utf-16"),  # PowerShell 5.1: echo ... > file
+        lambda t: (t + "\r\n").encode("utf-8-sig"),  # Notepad "UTF-8 with BOM"
+        lambda t: (t + "\r\n").encode("ascii"),
+    ],
+)
+def test_token_file_in_common_windows_encodings(tmp_path, encode):
+    path = tmp_path / "tok"
+    path.write_bytes(encode(TOKEN))
+    assert load_token({"SQLITE_MCP_HTTP_TOKEN_FILE": str(path)}) == TOKEN
+
+
+def test_undecodable_token_file_is_a_config_error_not_a_traceback(tmp_path):
+    path = tmp_path / "tok"
+    path.write_bytes(b"\xff\xfe\x00\xd8" + b"\x80" * 40)  # UTF-16 BOM, then a lone surrogate
+    with pytest.raises(HttpConfigError, match="UTF-8 or UTF-16"):
+        load_token({"SQLITE_MCP_HTTP_TOKEN_FILE": str(path)})
+    path.write_bytes(b"\x80" * 40)
+    with pytest.raises(HttpConfigError, match="UTF-8 or UTF-16"):
+        load_token({"SQLITE_MCP_HTTP_TOKEN_FILE": str(path)})

@@ -13,9 +13,9 @@ Order matters and is fixed:
 2. ``Host`` must name this server (DNS rebinding: the attacker's domain resolves to 127.0.0.1,
    but the browser still sends the attacker's host name).
 3. ``Origin``, when present, must be an allowed origin (a page on another site posting to us).
-4. A client address that has failed authentication too often is locked out *before* its token is
-   compared, so guessing gets no answers while locked out.
-5. The bearer token is compared in constant time.
+4. A client address (an IPv6 client's whole /64) that has failed authentication too often is
+   locked out *before* its token is compared, so guessing gets no answers while locked out.
+5. The bearer token is compared in constant time, as fixed-size digests so its length is hidden.
 6. The body is read in full up to a limit before the SDK sees it, so an oversized or endless
    body costs us at most the limit.
 
@@ -24,6 +24,8 @@ Nothing here writes to stdout.
 
 from __future__ import annotations
 
+import codecs
+import hashlib
 import hmac
 import ipaddress
 import logging
@@ -100,10 +102,10 @@ def load_token(env: MutableMapping[str, str] | None = None) -> str | None:
         raise HttpConfigError(f"set either {TOKEN_ENV} or {TOKEN_FILE_ENV}, not both")
     if path:
         try:
-            raw = Path(path).expanduser().read_text(encoding="utf-8")
+            raw = Path(path).expanduser().read_bytes()
         except OSError as exc:
             raise HttpConfigError(f"cannot read {TOKEN_FILE_ENV}: {exc.strerror}") from None
-        token = raw.strip()
+        token = _decode_token_file(raw).strip()
     elif inline:
         token = inline.strip()
     else:
@@ -113,6 +115,38 @@ def load_token(env: MutableMapping[str, str] | None = None) -> str | None:
     if not token.isascii() or not token.isprintable() or " " in token:
         raise HttpConfigError("the HTTP token must be printable ASCII without spaces")
     return token
+
+
+def _decode_token_file(raw: bytes) -> str:
+    """Decode a token file as UTF-8, or as UTF-16 when it starts with a byte-order mark.
+
+    On Windows, ``echo ... > file`` in PowerShell 5.1 writes UTF-16 with a BOM and Notepad can add
+    a UTF-8 BOM. Either used to end in a traceback or a misleading "not printable" error.
+    """
+    utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    encoding = "utf-16" if utf16 else "utf-8-sig"  # utf-8-sig strips a UTF-8 BOM if there is one
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError:
+        raise HttpConfigError(f"{TOKEN_FILE_ENV} must be a UTF-8 or UTF-16 text file") from None
+
+
+def lockout_key(client: str) -> str:
+    """The unit the failure lockout counts against: one IPv4 address, or one IPv6 /64.
+
+    A single IPv6 host is usually given a whole /64 and can pick any address in it, so counting
+    per address would let it rotate through fresh addresses and never be locked out. An
+    IPv4-mapped IPv6 address (a dual-stack socket) counts as the IPv4 address it maps.
+    """
+    try:
+        addr = ipaddress.ip_address(client.split("%", 1)[0])
+    except ValueError:
+        return client  # "unknown", or a non-IP transport: counted as given
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.IPv6Network((addr, 64), strict=False))
+    return str(addr)
 
 
 def default_hosts(port: int) -> frozenset[str]:
@@ -252,17 +286,20 @@ class HttpGuard:
 
         if cfg.token is None:
             return
-        if cfg.limiter.locked_out(client):
+        key = lockout_key(client)
+        if cfg.limiter.locked_out(key):
             # Not audited per request: the lockout start was, and a flood must not flood the log.
             raise _Refused(429, "too many failed authentication attempts; try again later", audit=False)
         auth = _single(headers, "authorization") or ""
         scheme, _, presented = auth.partition(" ")
-        # compare_digest on bytes takes time independent of where the first difference is.
+        # compare_digest takes time independent of where the first difference is, but returns at
+        # once on a length mismatch. Comparing fixed-size digests hides the token's length too.
         ok = scheme.lower() == "bearer" and hmac.compare_digest(
-            presented.encode("utf-8", "surrogateescape"), cfg.token.encode("ascii")
+            hashlib.sha256(presented.encode("utf-8", "surrogateescape")).digest(),
+            hashlib.sha256(cfg.token.encode("ascii")).digest(),
         )
         if not ok:
-            started = cfg.limiter.record_failure(client)
+            started = cfg.limiter.record_failure(key)
             reason = "missing or invalid bearer token"
             if started:
                 reason += f"; client locked out for {cfg.limiter.window_s:g}s"
@@ -270,7 +307,13 @@ class HttpGuard:
 
     def _check_declared_length(self, scope: Scope) -> None:
         declared = _single(_headers(scope), "content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > self.config.max_body_bytes):
+        if declared is None:
+            return
+        # isdigit() alone accepts non-ASCII digits ("\u00b2" via latin-1) that int() then rejects,
+        # and int() refuses strings over 4300 digits: both used to raise instead of refusing.
+        # uvicorn's parsers reject such headers first; this keeps the guard safe behind any server.
+        well_formed = declared.isascii() and declared.isdigit() and len(declared) <= 18
+        if not well_formed or int(declared) > self.config.max_body_bytes:
             raise _Refused(413, f"request body over {self.config.max_body_bytes} bytes")
 
     async def _read_body(self, receive: Receive) -> list[Message]:

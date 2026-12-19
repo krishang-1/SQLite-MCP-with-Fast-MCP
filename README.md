@@ -107,7 +107,7 @@ Clients send the token as `Authorization: Bearer <token>`. In Claude Code, for e
 | `--host` | `127.0.0.1` | Bind address. Anything but loopback also needs `--allow-remote` and a token |
 | `--port` | `8765` | Port |
 | `--allow-remote` | off | Permit a non-loopback `--host` |
-| `SQLITE_MCP_HTTP_TOKEN_FILE` | unset | File holding the bearer token (32-512 printable ASCII characters) |
+| `SQLITE_MCP_HTTP_TOKEN_FILE` | unset | File holding the bearer token (32-512 printable ASCII characters; UTF-8 or UTF-16 file, as PowerShell writes it) |
 | `SQLITE_MCP_HTTP_TOKEN` | unset | The token itself, if a file is not practical. Set one of the two, not both |
 
 There is deliberately no `--token` flag: a command line is visible to every user of the machine. The token is never accepted in the URL either, not even when correct. On loopback the token is optional, and without one any program on this machine can call the tools; Host and Origin checks still stop web pages in a browser. Set a token anyway if other people use the machine.
@@ -291,7 +291,7 @@ One entry (hashes shortened):
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 886 attack cases (the corpus plus fuzzing, per-layer, audit, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 894 attack cases (the corpus plus fuzzing, per-layer, audit, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
 
 ## License
 

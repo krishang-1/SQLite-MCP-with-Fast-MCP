@@ -32,8 +32,8 @@ sits behind `http_guard.py`, a plain ASGI middleware that:
 
 - binds to `127.0.0.1` by default and refuses a non-loopback bind unless a token and `--allow-remote` are both given;
 - reads the bearer token only from `SQLITE_MCP_HTTP_TOKEN` or `SQLITE_MCP_HTTP_TOKEN_FILE` (no `--token` flag),
-  compares it in constant time, answers 401 and audits a failure, and locks an address out (429) after five failures
-  a minute;
+  compares SHA-256 digests in constant time (no length leak), answers 401 and audits a failure, and locks an
+  address (an IPv6 /64) out (429) after five failures a minute;
 - refuses credentials in the query string (even correct ones), a `Host` or `Origin` that does not name this server
   (DNS rebinding), duplicate `Host`/`Authorization` headers, and bodies over 256 KB, declared or streamed.
 
@@ -57,8 +57,8 @@ send a sample of the attack corpus over HTTP.
 
 ## Numbers (from the gate run on this branch's final commit)
 
-- Tests: 1176 passed under mcp 2.3.0 and 1176 under mcp 1.30.0 (v0.2.0: 650). ruff, ruff format, mypy clean.
-- Attack cases in the test suite: 886 (v0.2.0: 567), 0 leaked.
+- Tests: 1196 passed under mcp 2.3.0 and 1196 under mcp 1.30.0 (v0.2.0: 650). ruff, ruff format, mypy clean.
+- Attack cases in the test suite: 894 (v0.2.0: 567), 0 leaked.
 - Benchmark: 162 attacks through the tool layer (v0.2.0: 156), 162 blocked, 0 leaked; regenerated, unchanged by
   release prep.
 - Injection detector: detection 92.7 %, false positives 0.0 % (see above for what that corpus means).

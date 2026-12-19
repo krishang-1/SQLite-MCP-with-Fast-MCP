@@ -73,6 +73,20 @@ HTTP transport with its own front door, and a guard proxy that puts these guardr
   characters that encode ordinary emoji (one VS16 after a symbol, a ZWJ between two symbols). All three were false
   positives on the benign corpus. Writes still refuse every invisible character.
 
+### Security review (before release)
+
+An adversarial pass over the HTTP front door found four weaknesses; each is fixed with a test that fails without it.
+
+- The failure lockout counted per address, so an IPv6 client could rotate through the addresses of its own /64 and
+  never be locked out, and a dual-stack socket counted `::ffff:a.b.c.d` apart from `a.b.c.d`. It now counts per IPv4
+  address or IPv6 /64, with mapped addresses folded to IPv4. The audit log still records the real address.
+- The token comparison returned early when the presented token had a different length, which told a caller the
+  token's length. SHA-256 digests of both are compared instead.
+- A token file written by PowerShell 5.1 (`echo ... > file`, UTF-16) stopped the server with a traceback, and one
+  with a UTF-8 BOM was refused as "not printable". Both are read now; anything else is a clear startup error.
+- A `Content-Length` of non-ASCII digits or over 4300 digits raised inside the guard instead of being refused.
+  uvicorn rejects both before the guard sees them, so this only mattered behind another ASGI server.
+
 ### Documentation
 
 - README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it
