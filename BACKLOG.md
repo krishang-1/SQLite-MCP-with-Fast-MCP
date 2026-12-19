@@ -39,7 +39,7 @@ The first night's backlog (v0.2, M0-M10) is in git history.
   README, regenerated benchmark, `docs/pr-v0.3.0.md`.
 - [ ] **Final: adversarial review** of HTTP auth, proxy and detector. Fixes with tests, morning summary, `overnight/STOP`.
   - [x] Final-a: HTTP front door (timing, header tricks, path variants, lockout evasion, token file, Content-Length).
-  - [ ] Final-b: proxy (argument smuggling, schema mismatch, tool-name confusion, an upstream lying in `tools/list`).
+  - [x] Final-b: proxy (argument smuggling, schema mismatch, tool-name confusion, an upstream lying in `tools/list`).
   - [ ] Final-c: detector (bypasses that can actually be constructed).
   - [ ] Final-d: morning summary, then `overnight/STOP`.
 

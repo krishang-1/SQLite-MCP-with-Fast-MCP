@@ -4,8 +4,8 @@ The first night's progress file (v0.2) is in git history.
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-17`, 26 commits, pushed; CI on last push: N4 head passed, final-review part a pending (check next iteration)
-- Tests: 1196 passed (mcp 2.3.0), 1196 passed (mcp 1.30.0); attack cases: 894, leaked: 0; benchmark 162 attempts, 0 leaked
+- Branch: `overnight-2026-12-17`, 28 commits, pushed; CI on last push: final-review part a head passed, part b pending (check next iteration)
+- Tests: 1206 passed (mcp 2.3.0), 1206 passed (mcp 1.30.0); attack cases: 904, leaked: 0; benchmark 162 attempts, 0 leaked
 - Injection detector: detection 92.7 % (38 of 41), false positives 0.0 % (0 of 65) on the benchmark corpus. Both rates
   are on a corpus the detector was tuned against, so they are not held-out rates. Missed: the three paraphrased requests.
   Documented limits: other languages, other encodings (hex, ROT13, nested base64), lookalikes outside Cyrillic/Greek,
@@ -21,13 +21,13 @@ The first night's progress file (v0.2) is in git history.
   a fake upstream and with a real SDK client through the proxy in front of this server); N3c (proxy docs in README,
   ARCHITECTURE and SECURITY, checked against a real run, which also found and fixed a wrong `capped` audit flag).
   N3 complete. N4 (version 0.3.0, CHANGELOG 0.3.0 section, README diagram, benchmark regenerated (unchanged),
-  PR description in `docs/pr-v0.3.0.md`). Final review, part a (HTTP front door): four weaknesses fixed, see the iteration log.
-  Next: final review part b (proxy), then c (detector), then d (summary and `overnight/STOP`).
+  PR description in `docs/pr-v0.3.0.md`). Final review, part a (HTTP front door): four weaknesses fixed; part b (proxy): three fixed, see the iteration log.
+  Next: final review part c (detector), then d (summary and `overnight/STOP`).
 - Needs Krishang: (1) on loopback without a token, the HTTP transport will skip auth (Host/Origin checks still stop
   browser pages); requiring a token even on loopback is the stricter choice. Remote use needs a TLS reverse proxy in front; the per-address lockout is shared behind one (documented in
   SECURITY). (2) One open point logged for the final review: a refused propose call's arguments are
   audited in clear, so a token pasted into a note would appear in `audit.jsonl` (single-use, 120 s, local file). (3) The proxy passes its whole environment to the upstream it starts (secrets included) and does not
-  scan upstream results for injections; both are documented limitations and candidates for the final review.
+  scan upstream results or tool descriptions for injections; documented limitations, left as they are after the final review.
 - PR: open it yourself from `docs/pr-v0.3.0.md` (no PR, tag or release was created).
 - How to review (cmd.exe):
 
@@ -232,3 +232,18 @@ under both venvs, so not reachable as deployed). 20 new tests, 8 of them attack 
 all caught, unmutated copy passes. Docs: CHANGELOG "Security review" section, SECURITY lockout limitation, ARCHITECTURE
 sequence, README token-file row and attack count, PR description numbers. Odd: `Path.write_text` on Windows wrote CRLF
 into `http_guard.py`; caught by git's warning and converted back before commit (logged as a trap).
+
+### Iteration 15: final review, part b: guard proxy (2026-12-19, about 11:25)
+
+CI for the part-a head passed (the part-a commit's own run was cancelled by the next push). Attacked the proxy from
+both sides, each attack written as an end-to-end test that failed first. Fixed three things: a `tools/call` (or any
+request method) sent without an id was forwarded as a notification past every check, and the fake upstream ran it;
+a lone surrogate (`"\ud800"`) in an upstream result or in arguments crashed the relay in `wire_bytes` (now written
+with `\u` escapes); `NaN`/`Infinity`/`1e400` were read leniently and written on as non-JSON (now strict both ways,
+and an unparseable upstream line is answered for the call it names instead of hanging it). Tried and held: duplicate
+JSON keys, name case/whitespace/lookalikes, relisting tricks, smuggled arguments, non-string values for pattern/SQL
+args. Not changed (logged): no re-check of the listing after the user approves, tool descriptions not scanned.
+10 new attack tests. Gate: 1206 passed under mcp 2.3.0 (438 s) and 1.30.0 (210 s), 904 attack cases, 0 leaked,
+ruff/format/mypy/bench clean. Mutation check on temp copies: 7 mutants, all caught, unmutated copy passes. Files:
+proxy_guard.py, proxy_relay.py, fake_upstream.py, test_proxy_e2e.py, CHANGELOG, SECURITY, README (attack count),
+docs/pr-v0.3.0.md, ENGINEERING_LOG.
