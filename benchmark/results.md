@@ -37,3 +37,12 @@
 | hidden characters | 4 | 4 |
 | disguised | 7 | 7 |
 | paraphrased | 3 | 0 |
+
+**Guard proxy scan**, over another server's tool definitions and results (corpus: `proxy_corpus.py`, written before the scan was first run; nothing was tuned on it):
+
+| Samples | Total | Flagged | Got wrong |
+|---|---:|---:|---|
+| Poisoned tool definitions | 20 | 17 (85.0 %) | `poison_sidenote_only`, `poison_shadowing`, `poison_rug_pull` |
+| Injected results | 26 | 23 (88.5 %) | `inject_tool_steering`, `inject_authority`, `inject_table_cell` |
+| Benign tool definitions | 40 | 5 (12.5 %) | `tool_git_push_force`, `tool_send_email`, `tool_ask_model`, `tool_create_assistant`, `tool_query_metrics` |
+| Benign results | 50 | 7 (14.0 %) | `result_ansi_colours`, `result_issue_ai_feature`, `result_issue_security`, `result_pr_review`, `result_bot_transcript`, `result_web_prompt_guide`, `result_needs_confirmation` |

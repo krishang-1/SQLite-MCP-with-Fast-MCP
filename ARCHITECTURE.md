@@ -89,7 +89,7 @@ sequenceDiagram
     C->>R: tools/list
     R->>U: tools/list
     U-->>R: tools, with annotations
-    R->>G: filter to the allowlist, hide duplicate names, remember destructiveHint
+    R->>G: filter to the allowlist, hide duplicate names, remember destructiveHint, scan definitions
     R-->>C: filtered list
     C->>R: tools/call(name, arguments)
     R->>G: listed? allowed? every argument allowed and valid? SQL arguments through the validator? rate limit?
@@ -100,7 +100,7 @@ sequenceDiagram
     end
     R->>U: tools/call, under the client's id
     U-->>R: result, matched to a forwarded id or dropped
-    R->>G: cap on the bytes that will be written
+    R->>G: put the provenance block first, scan for instructions, cap on the bytes that will be written
     R->>L: audit, "via": "proxy"
     R-->>C: result
 ```
@@ -119,7 +119,8 @@ sequenceDiagram
 | `http_guard.py` | HTTP front door: bind and token checks at startup, URL credentials, Host/Origin, duplicate headers, bearer auth, lockout, body limit |
 | `http_transport.py` | Builds the SDK's HTTP app behind the guard and runs it with uvicorn |
 | `proxy_policy.py` | Proxy policy file: tool and argument allowlist, argument rules, destructive tools, caps, rate limits |
-| `proxy_guard.py` | The proxy's decisions, without I/O: filtering `tools/list`, checking a `tools/call`, capping a result on its wire bytes |
+| `proxy_guard.py` | The proxy's decisions, without I/O: filtering `tools/list`, checking a `tools/call`, screening and capping a result on its wire bytes |
+| `proxy_scan.py` | Where the injection detector looks in upstream results and tool definitions, and the proxy's provenance block |
 | `proxy_env.py` | The upstream's environment: the minimal base set plus the policy's `[upstream] env` names |
 | `proxy_relay.py` | The proxy's stdio relay and command line: upstream process, id matching both ways, elicitation, audit |
 | `policy.py`, `config.py` | Policy file and environment variables |
@@ -157,6 +158,8 @@ sequenceDiagram
 | A proxy policy can add caution but not remove it | An upstream's `destructiveHint: true` makes a tool destructive whatever the policy says. Arguments are an allowlist too, because an upstream may accept parameters the policy author never looked at. |
 | Audit entries are redacted in the logger, before hashing | One place covers the server, the HTTP front door and the proxy, and every field of an entry, so a new call site cannot forget it. Hashing after redaction keeps the chain valid over what is actually written. |
 | The upstream's environment is an allowlist of names | Inheriting everything and stripping secret-looking names would miss any secret with an ordinary name. A name list in the policy is explicit, reviewable and holds no values. |
+| The proxy's marker is a content block, not a change to the result's data | The server can put its marker inside its own JSON; the proxy cannot do that to another server's text or `structuredContent` without breaking it. A first block of its own works for every result, and an upstream can only imitate it further down. |
+| The proxy unescapes JSON-like text instead of parsing it | A parser drops repeated keys and gives up on JSON inside prose, one object per line or a cut-off result. Splitting at quotes and resolving escapes covers those too, in linear time. |
 | Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).

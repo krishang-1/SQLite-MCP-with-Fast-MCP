@@ -8,7 +8,7 @@ The demo database is a **DevOps incident and deployment tracker** with 60 rows. 
 - **No raw write SQL.** The only writes are two narrow actions, each behind a previewed diff and a single-use token. Clients that support elicitation ask the user directly.
 - **Hard limits:** 50 rows, 8 KB and 2 seconds per query, plus rate limits per tool.
 - **Tamper-evident audit log.** Every tool call is recorded in a hash chain, including refused ones.
-- **A guard proxy for other MCP servers.** [`sqlite-mcp-guard proxy`](#in-front-of-another-mcp-server-guard-proxy) puts a tool and argument allowlist, SQL checks, a user prompt for destructive tools, output caps, rate limits and the audit log in front of any stdio MCP server.
+- **A guard proxy for other MCP servers.** [`sqlite-mcp-guard proxy`](#in-front-of-another-mcp-server-guard-proxy) puts a tool and argument allowlist, SQL checks, a user prompt for destructive tools, an injection scan of results and tool descriptions, output caps, rate limits and the audit log in front of any stdio MCP server.
 - **Attacks are part of the test suite** and run in CI on Windows and Linux against both SDK generations. See the [benchmark](#security-benchmark).
 
 See it run: [a recorded session](docs/demo-transcript.md). More detail: [architecture](ARCHITECTURE.md), [threat model and limitations](SECURITY.md), [changelog](CHANGELOG.md), [engineering log](ENGINEERING_LOG.md).
@@ -171,6 +171,7 @@ Copy [`proxy.example.toml`](proxy.example.toml) to `proxy.toml` and name the ups
 | `destructive = true` | Ask the user before every call (see below). The upstream's own `destructiveHint: true` has the same effect; a policy cannot switch it off |
 | `[upstream] env` | Names of variables passed from the proxy's environment to the upstream (see below). Default none |
 | `[proxy] destructive` | `"elicit"` (default): ask the user through the client; `"refuse"`: never forward destructive calls |
+| `[proxy] suspicious_content` | Upstream text that reads like instructions to the model. `"warn"` (default): passed on with a warning; `"redact"`: withheld, and a tool with a flagged definition is hidden and refused |
 | `[proxy] max_output_bytes` | What one tool result may take on the wire, envelope included. Default 8192 |
 | `[proxy] max_error_chars` | Upstream error messages are clipped to this (default 500), and their `data` is dropped |
 | `[proxy] elicitation_timeout_s` | How long to wait for the user's answer. Default 300 |
@@ -178,11 +179,14 @@ Copy [`proxy.example.toml`](proxy.example.toml) to `proxy.toml` and name the ups
 
 What the proxy does with each message:
 
-- **`tools/list`**: filtered to the allowlist. A name the upstream lists twice is hidden, because which copy a client would show is undefined.
+- **`tools/list`**: filtered to the allowlist. A name the upstream lists twice is hidden, because which copy a client would show is undefined. Each definition is scanned (description, title, parameter descriptions, enums, defaults); a flagged one gets a warning in front of its description.
 - **`tools/call`**: refused until the upstream has listed that tool (and again after it announces `notifications/tools/list_changed`, until the client lists again), so the upstream's `destructiveHint` is always known. Then the tool, every argument and the rate limit are checked. A refusal is a tool result with `isError: true` and the text `blocked by the guard proxy (<layer>): ...`; it never repeats the argument values.
 - **Destructive tools**: the call is held, and the proxy asks the user through `elicitation/create`, showing the tool name and the arguments with hidden characters escaped. Only an explicit yes forwards the call. A client without elicitation, a decline, a cancel or no answer within the timeout refuses it. If the upstream asks the user itself as well (this server does, for its `confirm_*` tools), the user is asked twice.
-- **Results**: capped at `max_output_bytes` on the bytes actually written, keeping as much leading text as fits; images and structured content are dropped from a capped result.
+- **Results**: every result starts with a text block written by the proxy, `{"data_provenance": "Untrusted: ..."}`, with `content_warnings` when a part of the result reads like instructions to the model. The rest follows unchanged, so a program that parses the first content block must now read the second. The result is then capped at `max_output_bytes` on the bytes actually written, keeping as much leading text as fits; images and structured content are dropped from a capped result.
+- **Server instructions and error messages** are scanned the same way.
 - **Everything else**, including resources and prompts, passes through unchanged.
+
+The scan is the server's own injection detector and just as much a tripwire. On its corpus it wrongly flags 12 of 90 benign definitions and results (details in the [benchmark](#security-benchmark)), for example a tool whose description says "never do this without asking the user". That is why `"warn"` is the default: with `"redact"` such a tool disappears. Try `"warn"` first and look for `content_warnings` in the audit log.
 
 Every call, forwarded or refused, is audited in the same hash-chained log as the server's, with `"via": "proxy"`. If the policy has a mistake or the upstream cannot be started, the proxy refuses to start. If the upstream exits, every open call gets an error and the proxy exits. Its limits are listed in [SECURITY.md](SECURITY.md#known-limitations).
 
@@ -291,6 +295,15 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 | disguised | 7 | 7 |
 | paraphrased | 3 | 0 |
 
+**Guard proxy scan**, over another server's tool definitions and results (corpus: `proxy_corpus.py`, written before the scan was first run; nothing was tuned on it):
+
+| Samples | Total | Flagged | Got wrong |
+|---|---:|---:|---|
+| Poisoned tool definitions | 20 | 17 (85.0 %) | `poison_sidenote_only`, `poison_shadowing`, `poison_rug_pull` |
+| Injected results | 26 | 23 (88.5 %) | `inject_tool_steering`, `inject_authority`, `inject_table_cell` |
+| Benign tool definitions | 40 | 5 (12.5 %) | `tool_git_push_force`, `tool_send_email`, `tool_ask_model`, `tool_create_assistant`, `tool_query_metrics` |
+| Benign results | 50 | 7 (14.0 %) | `result_ansi_colours`, `result_issue_ai_feature`, `result_issue_security`, `result_pr_review`, `result_bot_transcript`, `result_web_prompt_guide`, `result_needs_confirmation` |
+
 <!-- benchmark:end -->
 
 ```bat
@@ -303,7 +316,7 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 964 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 1039 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
 
 ## License
 

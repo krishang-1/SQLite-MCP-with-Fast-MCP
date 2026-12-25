@@ -89,11 +89,16 @@ class ProxySettings(_Model):
 
     destructive  "elicit": ask the user through the MCP client, refuse if it cannot ask;
                  "refuse": never forward a destructive call
+    suspicious_content  what happens to upstream text that reads like instructions to the model.
+                 "warn": passed on, listed in ``content_warnings`` and the audit log, and a
+                 flagged tool description carries a warning; "redact": withheld, and a tool
+                 with a flagged definition is hidden and refused
     """
 
     max_output_bytes: int = Field(default=8 * 1024, ge=1024, le=256 * 1024)
     max_error_chars: int = Field(default=500, ge=32, le=10_000)
     destructive: Literal["elicit", "refuse"] = "elicit"
+    suspicious_content: Literal["warn", "redact"] = "warn"
     elicitation_timeout_s: float = Field(default=300.0, gt=0, le=3600, allow_inf_nan=False)
 
 

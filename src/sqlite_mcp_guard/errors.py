@@ -22,6 +22,7 @@ Layer = Literal[
     "user decision",
     "rate limit",
     "tool allowlist",  # the guard proxy: a tool the proxy policy does not name
+    "content scan",  # the guard proxy: a tool whose definition reads like an injection
     "http",  # the HTTP transport's front door: auth, Host/Origin, body size, URL credentials
     "state check",  # the target row is missing or already has the requested value
 ]

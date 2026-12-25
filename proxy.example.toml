@@ -9,6 +9,9 @@ max_output_bytes = 8192      # what one tool result may take on the wire, envelo
 max_error_chars = 500        # upstream error messages are clipped, and their data dropped
 destructive = "elicit"       # "elicit": ask the user through the client; "refuse": never forward
 elicitation_timeout_s = 300.0
+suspicious_content = "warn"  # upstream text that reads like instructions to the model:
+                             # "warn": pass on with a warning; "redact": withhold it, and hide
+                             # a tool whose definition is flagged (expect some false alarms)
 
 # The upstream does not inherit the proxy's environment. It gets the few variables a process
 # needs to start (PATH, SYSTEMROOT, TEMP, HOME/USERPROFILE, APPDATA, ...) plus the names listed

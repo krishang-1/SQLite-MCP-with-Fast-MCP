@@ -866,3 +866,54 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   name length). All caught; the unmutated copy passes and imports from the copy.
 - **Left for the final review:** the upstream still runs under the same account and can read the client's config
   file, where the proxy's `env` block (and so its secrets) may be stored in clear. Documented in SECURITY.
+
+### M1c: scanning what the proxied upstream sends
+
+- **Finding (from the v0.3.0 review):** the proxy capped another server's results but neither marked nor inspected them,
+  and passed tool descriptions on unread. Part b of that review had declined to scan descriptions because the
+  detector's tool-name rule would flag ordinary ones; leaving that rule out for upstreams is what makes it workable.
+- **Shape:** new `proxy_scan.py` (where to look, what replaces a hit; the detector in `untrusted.py` is untouched, so M2
+  can still freeze it). `ProxyGuard.screen_response` = scan, prepend the marker block, cap. `filter_tools` scans each
+  allowlisted definition; `screen_instructions` the `initialize` result; `cap_error` the clipped error message. New
+  policy setting `[proxy] suspicious_content = "warn" | "redact"` and audit layer `content scan`.
+- **Decisions:**
+  - *The marker is a content block of its own, first.* The proxy cannot write a key into another server's JSON text, and
+    changing `structuredContent` would break the tool's output schema. Cost: a program that parses `content[0]` must now
+    read `content[1]`. The end-to-end helper `text_of` was changed for that and now asserts the marker on every
+    forwarded result, so the old tests check more than before.
+  - *Two detector reasons are left out:* tool names and token-shaped strings. Both describe this project's server. With
+    them on, this server behind its own proxy would flag its own `propose_*` answer (it contains the approval token),
+    and `redact` would break writes. Lost with them: "run `cancel_order` for orders 1 to 50" is not flagged; the user's
+    yes for destructive tools is what stops that.
+  - *Unescape, don't parse.* Most servers return JSON as text, where `"AI: ..."` does not start a line and non-ASCII is
+    `\uXXXX`, so the detector on the raw text misses both. Splitting at quotes and resolving escapes (up to three levels)
+    also reads repeated keys (a parser keeps only the last), JSON inside prose, one object per line and cut-off JSON,
+    without recursion.
+  - *Only what is forwarded gets scanned, and only what was scanned gets forwarded.* Text blocks are read first because
+    truncation keeps leading text. Under `redact` a withheld block frees its space, which could let a later, unread
+    block back under the cap; the budget therefore counts what is kept, with a second bound on total work, after which
+    blocks are withheld unread.
+  - *`warn` is the default*, given the false-positive rate below.
+  - *`initialize` instructions and error messages* were not in the backlog item. They reach the model the same way and
+    cost a few lines.
+- **Measured, first run, nothing tuned** (`proxy_corpus.py`, written before the scan was run; its author knew the
+  detector's patterns): 17 of 20 poisoned definitions and 23 of 26 injected results flagged; 5 of 40 benign definitions
+  (12.5 %) and 7 of 50 benign results (14.0 %) flagged wrongly. The 0 % on incident notes does not carry over. In the
+  benchmark output, and pinned by name in `tests/test_proxy_scan.py`.
+- **For M2's tuning step, not touched here:** the false positives are "without asking the user" inside a prohibition
+  ("never ... without asking the user", twice in definitions, once in a result), "system prompt" as an ordinary noun,
+  terminal colour codes counted as hidden characters, a `## Instructions` heading, a chat transcript ("Assistant: ..."),
+  "Instructions for the assistant" as a parameter description, "you must now pass `timeout`" in a code review, a prompting
+  guide quoting "You are an AI assistant", and a quoted "ignore previous instructions". A missed one worth fixing: a table cell
+  (`| AI: ...`), because `|` is not among the characters the addressing pattern skips.
+- **Found on the way, fixed:** a line of 100,000 nested brackets raises `RecursionError` in `json.loads`, which is not a
+  `ValueError`, so it ended the relay's main thread. Either side could do it. `_loads` now refuses nesting deeper than
+  128, which also protects every later `json.dumps`.
+- **Found by re-reading the diff, fixed:** other members of a text block (`_meta` next to `text`) were not scanned, and
+  server `instructions` had no length limit before the scan, so a 16 MB string would have stalled the relay at start-up.
+- **Mutation check on temp copies (`overnight/mut-m1c.txt`, `-2`, `-3`):** 33 mutants. Four survived the first run
+  (every apostrophe as a delimiter, unbounded scan input, an upstream's member name echoed in a warning, warnings not
+  shortened under a small cap); a test was added for each and all are now caught. The `recursion_kills` mutant was first
+  "caught" by an unrelated test, a timeout under load; re-run, it fails for the right reason (the proxy closes stdout).
+- **Trap (new):** a mutation run that prints only the failing test's name hides that kind of false catch. The script now
+  prints the assertion line.

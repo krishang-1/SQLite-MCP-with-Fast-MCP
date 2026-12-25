@@ -135,6 +135,16 @@ shape that must stay unflagged.
   duplicates ignoring case, at most 64), are matched without case on Windows and exactly elsewhere, and a listed name
   the proxy does not have is reported on stderr. **Upgrade note:** an upstream that relied on inherited variables
   (this server's `SQLITE_MCP_DB_PATH`, an API key) needs them listed under `[upstream] env`.
+- **The proxy scans what the upstream sends.** Results, tool definitions, server `instructions` and error messages of
+  tool calls go through the injection detector (`proxy_scan.py`), including text escaped inside JSON, split over
+  content blocks, or in structured content, resources and base64 text. Every result now starts with the proxy's own
+  content block: the `data_provenance` marker and any `content_warnings`, which are audited too. A flagged tool
+  definition carries a warning in its description. The new `[proxy] suspicious_content = "redact"` withholds flagged
+  text and hides flagged tools instead; the default is `"warn"`, because the scan has false alarms. The benchmark
+  measures detection and false positives on a new corpus (`proxy_corpus.py`). **Upgrade note:** a program that reads
+  a proxied result's first content block must now read the second.
+- **Deeply nested JSON no longer stops the proxy.** Python's `json` raises `RecursionError` on about 100,000 nested
+  brackets, which ended the relay. Messages nested deeper than 128 levels are now refused on both sides.
 
 ### Documentation
 

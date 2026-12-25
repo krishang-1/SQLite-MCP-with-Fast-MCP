@@ -10,7 +10,9 @@ What the relay inspects:
 * ``tools/list`` responses are filtered to the policy's allowlist (``ProxyGuard.filter_tools``);
 * ``tools/call`` requests are checked (``ProxyGuard.check_call``), refused with an ``isError``
   result, or, for destructive tools, held until the user says yes through ``elicitation/create``;
-* ``tools/call`` responses are capped on the bytes actually written (``ProxyGuard.cap_response``);
+* ``tools/call`` responses are marked as untrusted, scanned for instructions to the model and
+  capped on the bytes actually written (``ProxyGuard.screen_response``);
+* tool definitions and the upstream's ``instructions`` are scanned as well, and hits audited;
 * every ``tools/call``, forwarded or refused, gets one audit entry.
 
 The upstream is started with a minimal environment plus the policy's ``[upstream] env`` names,
@@ -60,6 +62,9 @@ _SNIFF_BYTES = 4096
 _OWN_ID_PREFIX = "guard-proxy:"
 _UPSTREAM_EXIT_WAIT_S = 5.0
 _MAX_PROMPT_ARGS_CHARS = 2000
+# Nesting beyond this is refused. Python's json recurses: a 200 KB line of "[" raises
+# RecursionError, which would otherwise end the relay's main thread.
+_MAX_NESTING = 128
 
 Message = dict[str, Any]
 
@@ -100,7 +105,21 @@ def _finite(text: str) -> float:
 def _loads(line: bytes) -> object:
     """Strict JSON: Python's json reads NaN, Infinity and 1e400 (as inf), other parsers refuse
     them. Passing them on would let the proxy and the other side disagree about a message."""
-    return json.loads(line, parse_constant=_reject_constant, parse_float=_finite)
+    try:
+        value = json.loads(line, parse_constant=_reject_constant, parse_float=_finite)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    level = [value]
+    for _ in range(_MAX_NESTING):
+        level = [
+            child
+            for node in level
+            if isinstance(node, dict | list)
+            for child in (node.values() if isinstance(node, dict) else node)
+        ]
+        if not level:
+            return value
+    raise ValueError("nested too deeply")
 
 
 def _key(request_id: object) -> str:
@@ -148,7 +167,7 @@ def _sniff_id(head: bytes) -> object:
         return None
     try:
         value, _ = decoder.raw_decode(rest[1:].lstrip())
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return value if _valid_id(value) else None
 
@@ -464,7 +483,12 @@ class Relay:
         if forwarded.method == "tools/call":
             self._call_answered(message, forwarded)
         elif forwarded.method == "tools/list":
-            self._send_client(self._filtered_list(message, forwarded.first_page))
+            self._send_client(self._filtered_list(message, forwarded))
+        elif forwarded.method == "initialize" and isinstance(message.get("result"), dict):
+            result, reasons = self.guard.screen_instructions(message["result"])
+            if reasons:
+                self._audit_flagged("initialize", [{"where": "instructions", "reasons": reasons}], forwarded)
+            self._send_client({**message, "result": result})
         else:
             self._send_client(message)
 
@@ -482,23 +506,43 @@ class Relay:
         self.upstream_asked.add(_key(request_id))
         self._send_client(message)
 
-    def _filtered_list(self, message: Message, first_page: bool) -> Message:
+    def _audit_flagged(self, method: str, warnings: list[dict[str, Any]], forwarded: _Forwarded) -> None:
+        """Flagged upstream text outside a tool call. Unflagged listings are not logged."""
+        withheld = self.guard.policy.proxy.suspicious_content == "redact"
+        self._audit(
+            method,
+            "blocked" if withheld else "allowed",
+            "upstream text reads like instructions to the model",
+            {},
+            forwarded.started,
+            layer="content scan",
+            extra={"via": "proxy", "content_warnings": warnings},
+        )
+
+    def _filtered_list(self, message: Message, forwarded: _Forwarded) -> Message:
+        first_page = forwarded.first_page
         result = message.get("result")
         if not isinstance(result, dict):
             self.guard.filter_tools(None, first_page=first_page)
             error = self.guard.cap_error(message.get("error"))
             return {"jsonrpc": "2.0", "id": message.get("id"), "error": error}
         tools = self.guard.filter_tools(result.get("tools"), first_page=first_page)
+        if self.guard.tool_warnings:
+            self._audit_flagged("tools/list", self.guard.tool_warnings, forwarded)
         return {**message, "result": {**result, "tools": tools}}
 
     def _call_answered(self, message: Message, forwarded: _Forwarded) -> None:
-        capped = self.guard.cap_response(message)
+        screened = self.guard.screen_response(message)
+        capped = screened.message
         result = capped.get("result")
         if isinstance(result, dict):
-            # cap_response passes a result that fits on as the same object and builds a new one
-            # only when it truncates, so identity of the result (not the envelope) tells them apart.
-            truncated = result is not message.get("result")
-            extra = {"via": "proxy", "capped": truncated, "upstream_is_error": result.get("isError") is True}
+            extra: dict[str, Any] = {
+                "via": "proxy",
+                "capped": screened.capped,
+                "upstream_is_error": result.get("isError") is True,
+            }
+            if screened.warnings:
+                extra["content_warnings"] = screened.warnings
             self._audit(forwarded.tool, "allowed", None, forwarded.args, forwarded.started, extra=extra)
         else:
             reason = str(capped["error"]["message"])

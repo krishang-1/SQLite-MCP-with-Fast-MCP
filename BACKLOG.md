@@ -17,9 +17,11 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
     `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and the like) plus an explicit `[upstream] env = [...]`
     allowlist. Document passing an API key on purpose. Test with a secret in the parent's environment and a fake
     upstream that echoes its environment.
-  - [ ] M1c. Proxy result scanning: the `untrusted.py` detector on forwarded results (`content_warnings`, audited)
+  - [x] M1c. Proxy result scanning: the `untrusted.py` detector on forwarded results (`content_warnings`, audited)
     and on `tools/list` descriptions (flag, or drop the tool under `redact`). Provenance marker consistent with the
     server's. Measure false positives on benign tool output.
+    (Result: 17 of 20 poisoned definitions and 23 of 26 injected results flagged; false positives 5 of 40 and 7 of 50.
+    Untuned; the causes are listed in the engineering log as input for M2's tuning step.)
   - [ ] M1d. Token on loopback: HTTP transport requires a token always; explicit `--no-auth` works only on loopback
     and warns on stderr. Tests, README, SECURITY, CHANGELOG; recorded under "Needs Krishang" for a veto.
 - [ ] **M2: Held-out measurement of the injection detector.**

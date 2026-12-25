@@ -1,12 +1,14 @@
 """Decisions the guard proxy makes about upstream tools, independent of any transport.
 
-``ProxyGuard`` answers three questions for the relay:
+``ProxyGuard`` answers four questions for the relay:
 
 * which tools from an upstream ``tools/list`` result the model may see (``filter_tools``);
 * whether a ``tools/call`` may be forwarded, and whether it needs the user's yes first
   (``check_call``, which raises ``GuardrailViolation`` to refuse);
 * what an upstream response looks like once it has been capped to the size the model may
-  receive (``cap_response``), measured on the exact bytes the relay writes.
+  receive (``cap_response``), measured on the exact bytes the relay writes;
+* what in an upstream's text reads like instructions to the model, and whether it is flagged or
+  withheld (``screen_response``, ``filter_tools``, ``screen_instructions``; see ``proxy_scan``).
 
 Nothing here does I/O, so every rule is tested without starting a process.
 """
@@ -18,13 +20,23 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import validate_select
 from sqlite_mcp_guard.policy import AccessRules
 from sqlite_mcp_guard.proxy_policy import ArgRule, ProxyPolicy
+from sqlite_mcp_guard.proxy_scan import (
+    flagged_text,
+    provenance_block,
+    scan_definition,
+    scan_startup_text,
+    scan_upstream,
+    screen_result,
+)
 from sqlite_mcp_guard.ratelimit import DEFAULT_TOOL, RateLimiter
+from sqlite_mcp_guard.untrusted import redacted
 
 log = logging.getLogger("sqlite_mcp_guard")
 
@@ -51,6 +63,15 @@ def _quote(name: object) -> str:
     return "(a name that is not a plain identifier)"
 
 
+@dataclass(frozen=True)
+class Screened:
+    """A ``tools/call`` response ready for the client, and what the audit log says about it."""
+
+    message: dict[str, Any]
+    capped: bool = False
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+
+
 class ProxyGuard:
     def __init__(self, policy: ProxyPolicy, clock: Callable[[], float] = time.monotonic) -> None:
         self.policy = policy
@@ -70,6 +91,14 @@ class ProxyGuard:
         # outside it, so a call never goes out before the upstream's destructiveHint is known.
         self._listed: set[str] | None = None
         self._ambiguous: set[str] = set()
+        # Listed tools hidden because their definition reads like an injection (``redact``).
+        self._withheld: set[str] = set()
+        # What the last filter_tools call flagged, for the audit log.
+        self.tool_warnings: list[dict[str, Any]] = []
+
+    @property
+    def _redact(self) -> bool:
+        return self.policy.proxy.suspicious_content == "redact"
 
     # ------------------------------------------------------------------ tools/list
 
@@ -81,6 +110,8 @@ class ProxyGuard:
         """
         if first_page or self._listed is None:
             self._listed, self._ambiguous, self._upstream_destructive = set(), set(), set()
+            self._withheld = set()
+        self.tool_warnings = []
         if not isinstance(tools, list):
             log.warning("upstream tools/list result has no tool list; showing no tools")
             return []
@@ -89,7 +120,8 @@ class ProxyGuard:
         for entry, name in zip(tools, names, strict=True):
             if not isinstance(entry, dict) or not isinstance(name, str) or name not in self.policy.tools:
                 continue
-            if names.count(name) > 1 or name in self._listed or name in self._ambiguous:
+            seen_before = name in self._listed or name in self._ambiguous or name in self._withheld
+            if names.count(name) > 1 or seen_before:
                 # An upstream that lists one name twice (with different schemas or annotations)
                 # leaves it open which one the client shows; neither is shown, and calls to it
                 # are refused (an earlier page may already have shown one copy).
@@ -97,6 +129,16 @@ class ProxyGuard:
                 self._ambiguous.add(name)
                 self._listed.discard(name)
                 continue
+            reasons = scan_definition(entry)
+            if reasons:
+                # Tool poisoning: the definition is in the model's context before any call.
+                log.warning("definition of upstream tool %s: %s", _quote(name), "; ".join(reasons))
+                self.tool_warnings.append({"tool": name, "reasons": reasons})
+                if self._redact:
+                    self._withheld.add(name)
+                    continue
+                description = flagged_text("this tool's definition", reasons, entry.get("description"))
+                entry = {**entry, "description": description}
             annotations = entry.get("annotations")
             if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
                 self._upstream_destructive.add(name)
@@ -110,6 +152,11 @@ class ProxyGuard:
 
     def require_listed(self, name: str) -> None:
         """Refuse a call to a tool the upstream's latest ``tools/list`` did not show."""
+        if self._listed is not None and name in self._withheld:
+            raise GuardrailViolation(
+                f"tool {_quote(name)} is withheld: its definition reads like instructions to the model",
+                layer="content scan",
+            )
         if self._listed is None or name not in self._listed:
             raise GuardrailViolation(
                 f"tool {_quote(name)} is not in the upstream's current tool list; call tools/list first",
@@ -172,6 +219,32 @@ class ProxyGuard:
 
     # ------------------------------------------------------------------ responses
 
+    def screen_instructions(self, result: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """An ``initialize`` result: clients put its ``instructions`` into the system prompt."""
+        instructions = result.get("instructions")
+        reasons = scan_startup_text(instructions) if isinstance(instructions, str) else []
+        if not reasons:
+            return result, []
+        shown = redacted(reasons) if self._redact else flagged_text("instructions", reasons, instructions)
+        return {**result, "instructions": shown}, reasons
+
+    def screen_response(self, response: dict[str, Any]) -> Screened:
+        """A ``tools/call`` response: marked as untrusted, scanned, and within ``max_output_bytes``."""
+        result = response.get("result")
+        well_formed = isinstance(result, dict) and isinstance(result.get("content"), list)
+        if "error" in response or not isinstance(result, dict) or not well_formed:
+            return Screened(self.cap_response(response))
+        max_bytes = self.policy.proxy.max_output_bytes
+        screened, flags = screen_result(result, max_chars=max_bytes, redact=self._redact)
+        marked = {
+            **screened,
+            "content": [provenance_block(flags, max_bytes=max_bytes), *screened["content"]],
+        }
+        message = self.cap_response({"id": response.get("id"), "result": marked}, lead=1)
+        # cap_response returns the same result object unless it had to truncate.
+        capped = message.get("result") is not marked
+        return Screened(message, capped, [flag.as_warning() for flag in flags[:20]])
+
     def cap_error(self, error: object) -> dict[str, Any]:
         """An upstream JSON-RPC error, without ``data`` and with the message clipped."""
         limit = self.policy.proxy.max_error_chars
@@ -180,14 +253,19 @@ class ProxyGuard:
         text = str(message) if message is not None else "upstream error"
         if len(text) > limit:
             text = text[:limit] + f"... [{len(text) - limit} chars clipped]"
+        # The model reads an error message like any other result.
+        reasons = scan_upstream(text)
+        if reasons:
+            text = redacted(reasons) if self._redact else flagged_text("this error message", reasons, text)
         # data is dropped: servers put stack traces and file paths there.
         return {
             "code": code if isinstance(code, int) and not isinstance(code, bool) else -32603,
             "message": text,
         }
 
-    def cap_response(self, response: dict[str, Any]) -> dict[str, Any]:
-        """A ``tools/call`` response that fits ``max_output_bytes`` on the wire."""
+    def cap_response(self, response: dict[str, Any], *, lead: int = 0) -> dict[str, Any]:
+        """A ``tools/call`` response that fits ``max_output_bytes`` on the wire. The first ``lead``
+        content blocks are the proxy's own and are never cut."""
         envelope = {"jsonrpc": "2.0", "id": response.get("id")}
         if "error" in response or "result" not in response:
             return {**envelope, "error": self.cap_error(response.get("error"))}
@@ -201,12 +279,14 @@ class ProxyGuard:
         max_bytes = self.policy.proxy.max_output_bytes
         if len(wire_bytes(message)) <= max_bytes:
             return message
-        return self._truncated(envelope, result, max_bytes)
+        return self._truncated(envelope, result, max_bytes, lead)
 
-    def _truncated(self, envelope: dict[str, Any], result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
+    def _truncated(
+        self, envelope: dict[str, Any], result: dict[str, Any], max_bytes: int, lead: int
+    ) -> dict[str, Any]:
         """Keep as much leading text as fits. Images, structured content and _meta are dropped."""
         parts = []
-        for item in result["content"]:
+        for item in result["content"][lead:]:
             if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
                 parts.append(item["text"])
             else:
@@ -220,7 +300,8 @@ class ProxyGuard:
                 f"\n... [output capped by the guard proxy: {len(full) - keep} of {len(full)} characters "
                 f"dropped to stay under {max_bytes} bytes; non-text and structured content omitted]"
             )
-            body = {"content": [{"type": "text", "text": full[:keep] + notice}], "isError": is_error}
+            text = {"type": "text", "text": full[:keep] + notice}
+            body = {"content": [*result["content"][:lead], text], "isError": is_error}
             return {**envelope, "result": body}
 
         if len(wire_bytes(build(0))) > max_bytes:

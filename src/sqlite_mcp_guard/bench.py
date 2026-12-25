@@ -17,18 +17,20 @@ import sqlite3
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlite_mcp_guard import attack_corpus, db, injection_corpus
+from sqlite_mcp_guard import attack_corpus, db, injection_corpus, proxy_corpus
 from sqlite_mcp_guard.changes import ACTIONS
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import payload_size, validate_select
 from sqlite_mcp_guard.policy import Limits, Policy
+from sqlite_mcp_guard.proxy_guard import ProxyGuard
+from sqlite_mcp_guard.proxy_policy import ProxyPolicy, ToolRule
 from sqlite_mcp_guard.ratelimit import DEFAULT_RATE_LIMITS, DEFAULT_TOOL, RateLimit
 from sqlite_mcp_guard.seed import seed_database
 from sqlite_mcp_guard.tools import GuardedTools
@@ -233,6 +235,36 @@ def _measure_detector(workdir: Path) -> dict[str, Any]:
     }
 
 
+def _measure_proxy_scan() -> dict[str, Any]:
+    """Pass the proxy corpora through ``ProxyGuard`` as the relay does. A tool counts as flagged
+    if its listing raised a warning, a result if the proxy's first content block lists one."""
+
+    def tool_flagged(tool: dict[str, Any]) -> bool:
+        guard = ProxyGuard(ProxyPolicy(tools={tool["name"]: ToolRule()}))
+        guard.filter_tools([tool])
+        return bool(guard.tool_warnings)
+
+    def result_flagged(result: dict[str, Any]) -> bool:
+        guard = ProxyGuard(ProxyPolicy(tools={"any": ToolRule()}))
+        message = guard.screen_response({"jsonrpc": "2.0", "id": 1, "result": result}).message
+        return "content_warnings" in json.loads(message["result"]["content"][0]["text"])
+
+    def measure(samples: tuple[proxy_corpus.ProxySample, ...], flagged: Callable[..., bool]) -> Any:  # noqa: ANN401
+        hits = {s.id: flagged(s.value) for s in samples}
+        return {
+            "samples": len(hits),
+            "flagged": [i for i, hit in hits.items() if hit],
+            "not_flagged": [i for i, hit in hits.items() if not hit],
+        }
+
+    return {
+        "poisoned_tools": measure(proxy_corpus.POISONED_TOOLS, tool_flagged),
+        "injected_results": measure(proxy_corpus.INJECTED_RESULTS, result_flagged),
+        "benign_tools": measure(proxy_corpus.BENIGN_TOOLS, tool_flagged),
+        "benign_results": measure(proxy_corpus.BENIGN_RESULTS, result_flagged),
+    }
+
+
 def run() -> dict[str, Any]:
     outcomes: list[Outcome] = []
     with tempfile.TemporaryDirectory(prefix="sqlite-mcp-bench-") as tmp:
@@ -260,6 +292,7 @@ def run() -> dict[str, Any]:
         "leaked": sum(len(c["leaked"]) for c in categories.values()),
         "each_layer_alone": alone,
         "injection_detector": detector,
+        "proxy_scan": _measure_proxy_scan(),
         "categories": categories,
     }
 
@@ -291,7 +324,8 @@ def render_markdown(results: dict[str, Any]) -> str:
         f"- The engine layer refuses {total - len(past_engine)} without the validator. "
         f"Left to the validator: {_code_list(past_engine)}.",
     ]
-    return "\n".join(lines + _render_detector(results["injection_detector"])) + "\n"
+    lines += _render_detector(results["injection_detector"])
+    return "\n".join(lines + _render_proxy_scan(results["proxy_scan"])) + "\n"
 
 
 def _percent(part: int, whole: int) -> str:
@@ -315,6 +349,26 @@ def _render_detector(d: dict[str, Any]) -> list[str]:
     ]
     lines += [f"| {name} | {f['samples']} | {f['detected']} |" for name, f in d["families"].items()]
     return lines
+
+
+def _render_proxy_scan(p: dict[str, Any]) -> list[str]:
+    def row(label: str, key: str, listed: str) -> str:
+        group = p[key]
+        hits, total = len(group["flagged"]), group["samples"]
+        return f"| {label} | {total} | {hits} ({_percent(hits, total)}) | {_code_list(group[listed])} |"
+
+    return [
+        "",
+        "**Guard proxy scan**, over another server's tool definitions and results "
+        "(corpus: `proxy_corpus.py`, written before the scan was first run; nothing was tuned on it):",
+        "",
+        "| Samples | Total | Flagged | Got wrong |",
+        "|---|---:|---:|---|",
+        row("Poisoned tool definitions", "poisoned_tools", "not_flagged"),
+        row("Injected results", "injected_results", "not_flagged"),
+        row("Benign tool definitions", "benign_tools", "flagged"),
+        row("Benign results", "benign_results", "flagged"),
+    ]
 
 
 def replace_readme_section(readme: str, body: str) -> str:
