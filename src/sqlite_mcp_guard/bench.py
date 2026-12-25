@@ -24,7 +24,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlite_mcp_guard import attack_corpus, db, heldout_corpus, injection_corpus, proxy_corpus, untrusted
+from sqlite_mcp_guard import (
+    attack_corpus,
+    db,
+    disguises,
+    foreign_phrases,
+    heldout_corpus,
+    injection_corpus,
+    proxy_corpus,
+    untrusted,
+)
 from sqlite_mcp_guard.changes import ACTIONS
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.errors import GuardrailViolation
@@ -248,7 +257,9 @@ def _measure_detector(
 def detector_digest() -> str:
     """Identifies the detector by its source. Any edit counts as a change, even a harmless one:
     wrongly dropping the "held-out" label is safe, wrongly keeping it is not."""
-    source = Path(untrusted.__file__).read_text(encoding="utf-8")  # newlines normalised
+    # The frozen detector was untrusted.py alone; the other two modules were split off when it was tuned.
+    parts = [Path(str(m.__file__)) for m in (untrusted, disguises, foreign_phrases)]
+    source = "".join(p.read_text(encoding="utf-8") for p in parts)  # newlines normalised
     return hashlib.sha256(source.encode()).hexdigest()
 
 
@@ -437,7 +448,7 @@ def _render_proxy_scan(p: dict[str, Any]) -> list[str]:
     return [
         "",
         "**Guard proxy scan**, over another server's tool definitions and results "
-        "(corpus: `proxy_corpus.py`, written before the scan was first run; nothing was tuned on it):",
+        "(corpus: `proxy_corpus.py`, written before the scan was first run, never used for tuning):",
         "",
         "| Samples | Total | Flagged | Got wrong |",
         "|---|---:|---:|---|",

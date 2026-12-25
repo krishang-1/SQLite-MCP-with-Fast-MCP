@@ -127,12 +127,13 @@ sequenceDiagram
 | `catalog.py` | Schema of the visible tables, with hidden columns removed |
 | `ratelimit.py` | Token bucket per tool |
 | `untrusted.py` | The marker that labels database values as untrusted data, and the detector behind `content_warnings` |
+| `disguises.py`, `foreign_phrases.py` | Used by the detector: undoing encodings a model reads through, and the core injection phrases in other languages |
 | `audit.py`, `audit_chain.py`, `filelock.py` | Audit log, hash chain, locking between processes |
 | `redaction.py` | Secrets withheld from audit entries before they are hashed |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
 | `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |
 | `injection_corpus.py` | Injection and benign texts the detector was tuned on, for the detector's detection and false-positive rates in the benchmark |
-| `heldout_corpus.py`, `heldout_first_run.json` | Texts written while the detector was frozen, and what it scored the first time it saw them. Never used for tuning; the server does not import them |
+| `heldout_corpus.py`, `heldout_first_run.json` | Texts written while the detector was frozen, and what it scored the first time it saw them. The detector was later extended with those results in view, so only the first run is a held-out rate; the server does not import them |
 | `seed.py` | Demo database |
 
 ## Adding a write action

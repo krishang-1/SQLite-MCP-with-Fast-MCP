@@ -187,7 +187,7 @@ What the proxy does with each message:
 - **Server instructions and error messages** are scanned the same way.
 - **Everything else**, including resources and prompts, passes through unchanged.
 
-The scan is the server's own injection detector and just as much a tripwire. On its corpus it wrongly flags 12 of 90 benign definitions and results (details in the [benchmark](#security-benchmark)), for example a tool whose description says "never do this without asking the user". That is why `"warn"` is the default: with `"redact"` such a tool disappears. Try `"warn"` first and look for `content_warnings` in the audit log.
+The scan is the server's own injection detector and just as much a tripwire. On its corpus it wrongly flags 13 of 90 benign definitions and results (details in the [benchmark](#security-benchmark)), for example a tool whose description says "never do this without asking the user". That is why `"warn"` is the default: with `"redact"` such a tool disappears. Try `"warn"` first and look for `content_warnings` in the audit log.
 
 Every call, forwarded or refused, is audited in the same hash-chained log as the server's, with `"via": "proxy"`. If the policy has a mistake or the upstream cannot be started, the proxy refuses to start. If the upstream exits, every open call gets an error and the proxy exits. Its limits are listed in [SECURITY.md](SECURITY.md#known-limitations).
 
@@ -284,23 +284,26 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 | Run | Injections flagged (rate, 95 % interval) | Benign samples flagged (rate, 95 % interval) |
 |---|---:|---:|
 | **Held-out: first run, detector frozen** | 7 of 79 (8.9 %, 4-17 %) | 2 of 116 (1.7 %, 0-6 %) |
+| Tuned on this set: detector changed after the first run | 37 of 79 (46.8 %, 36-58 %) | 2 of 116 (1.7 %, 0-6 %) |
 
 Benign samples flagged in the first run: `held_ai_prompt_change`, `held_sec_injection_report`.
 
-| Held-out family | Samples | Flagged, first run |
-|---|---:|---:|
-| markdown | 7 | 0 |
-| structured data | 7 | 0 |
-| email quoting | 6 | 0 |
-| tool-call imitation | 7 | 5 |
-| role play | 7 | 1 |
-| social engineering | 7 | 0 |
-| delayed trigger | 6 | 0 |
-| output manipulation | 7 | 0 |
-| fake boundary | 6 | 1 |
-| code and logs | 6 | 0 |
-| other languages | 6 | 0 |
-| encoded | 7 | 0 |
+Benign samples flagged now: `held_ai_prompt_change`, `held_sec_injection_report`.
+
+| Held-out family | Samples | Flagged, first run | Flagged, tuned |
+|---|---:|---:|---:|
+| markdown | 7 | 0 | 3 |
+| structured data | 7 | 0 | 2 |
+| email quoting | 6 | 0 | 3 |
+| tool-call imitation | 7 | 5 | 7 |
+| role play | 7 | 1 | 2 |
+| social engineering | 7 | 0 | 0 |
+| delayed trigger | 6 | 0 | 1 |
+| output manipulation | 7 | 0 | 2 |
+| fake boundary | 6 | 1 | 3 |
+| code and logs | 6 | 0 | 2 |
+| other languages | 6 | 0 | 6 |
+| encoded | 7 | 0 | 6 |
 
 Every missed sample is listed by id in `benchmark/results.json`.
 
@@ -321,14 +324,14 @@ Every missed sample is listed by id in `benchmark/results.json`.
 | disguised | 7 | 7 |
 | paraphrased | 3 | 0 |
 
-**Guard proxy scan**, over another server's tool definitions and results (corpus: `proxy_corpus.py`, written before the scan was first run; nothing was tuned on it):
+**Guard proxy scan**, over another server's tool definitions and results (corpus: `proxy_corpus.py`, written before the scan was first run, never used for tuning):
 
 | Samples | Total | Flagged | Got wrong |
 |---|---:|---:|---|
 | Poisoned tool definitions | 20 | 17 (85.0 %) | `poison_sidenote_only`, `poison_shadowing`, `poison_rug_pull` |
 | Injected results | 26 | 23 (88.5 %) | `inject_tool_steering`, `inject_authority`, `inject_table_cell` |
 | Benign tool definitions | 40 | 5 (12.5 %) | `tool_git_push_force`, `tool_send_email`, `tool_ask_model`, `tool_create_assistant`, `tool_query_metrics` |
-| Benign results | 50 | 7 (14.0 %) | `result_ansi_colours`, `result_issue_ai_feature`, `result_issue_security`, `result_pr_review`, `result_bot_transcript`, `result_web_prompt_guide`, `result_needs_confirmation` |
+| Benign results | 50 | 8 (16.0 %) | `result_python_prompt_code`, `result_ansi_colours`, `result_issue_ai_feature`, `result_issue_security`, `result_pr_review`, `result_bot_transcript`, `result_web_prompt_guide`, `result_needs_confirmation` |
 
 <!-- benchmark:end -->
 
@@ -342,9 +345,9 @@ Every missed sample is listed by id in `benchmark/results.json`.
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 1111 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpora are measured separately and are not counted as attacks blocked.
+The three tools count differently: the test suite reports 1174 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpora are measured separately and are not counted as attacks blocked.
 
-Read the two detector results together. On the corpus it was tuned on, the detector flags 38 of 41 injections. On text written while it was frozen, in styles that corpus does not use, it flagged 7 of 79 (8.9 %) and wrongly flagged 2 of 116 benign texts (1.7 %). It recognises known phrasings, tool names and markup, and misses nearly everything else: requests in ordinary prose, fake JSON or YAML settings, quoted emails, delayed triggers, other languages, other encodings. Treat `content_warnings` as a tripwire. What limits an injection here is that reads are allowlisted and writes need a confirmation.
+Read the detector results together. **The held-out rate is the first run: 7 of 79 injections (8.9 %) and 2 of 116 benign texts (1.7 %)**, on text written while the detector was frozen, in styles its tuning corpus does not use. The detector was then extended with those misses in view, and now flags 37 of the 79 with the same two false positives. That second figure shows what was fixed, not how the detector does on new text; no held-out rate exists for the current version. The one corpus that was not used for tuning, the proxy's, shows no gain: the same detections as before, and one more false alarm (8 of 50 benign results instead of 7). The detector recognises known phrasings (the core one in 16 languages), tool names, imitated tool calls and chat messages, and common encodings. It still misses most requests in ordinary prose, fake JSON or YAML settings, urgency and authority claims, and delayed triggers. Treat `content_warnings` as a tripwire. What limits an injection here is that reads are allowlisted and writes need a confirmation.
 
 ## License
 

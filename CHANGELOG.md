@@ -148,7 +148,16 @@ shape that must stay unflagged.
   committed before the first run. The detector flagged 7 of 79 injections (8.9 %) and 2 of 116 benign texts (1.7 %);
   its 38 of 41 is on the corpus it was tuned on. The benchmark reports both, with 95 % intervals and a table per
   family. The first run is kept in `heldout_first_run.json` with the digests of the corpus and the detector: if the
-  detector changes, later results are labelled "tuned on this set". The detector itself is unchanged.
+  detector changes, later results are labelled "tuned on this set".
+- **The injection detector covers more shapes.** After that measurement it was extended: percent, HTML-entity,
+  backslash, hex, ROT13 and reversed text (`disguises.py`); "ignore the previous instructions" and "do not tell the
+  user" in other languages (`foreign_phrases.py`); imitated tool calls, chat-API role messages and "end of data"
+  markers; text addressed to whatever bot reads the record; and text that steers the answer ("tell no one", "repeat
+  everything above", links with a slot to fill in). It now flags 37 of the 79 held-out injections with the same 2
+  false positives. That is a rate on a set it was tuned on, not a held-out one. On the proxy corpus, which was not used
+  for tuning, detection did not change and one more benign result is flagged (8 of 50). Nothing that was flagged before
+  is missed now. Two new reasons can appear in `content_warnings`, and "base64 text that decodes to an instruction" is
+  now "encoded text that decodes to an instruction".
 - **Deeply nested JSON no longer stops the proxy.** Python's `json` raises `RecursionError` on about 100,000 nested
   brackets, which ended the relay. Messages nested deeper than 128 levels are now refused on both sides.
 - **HTTP needs a token on loopback too.** Without a token the server used to serve any program on the machine; it now

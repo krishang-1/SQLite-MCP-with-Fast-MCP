@@ -991,3 +991,39 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   a pattern problem; chasing them would raise false positives for little. After M2b this set is spent.
 - **Gate:** `overnight/gate_queue.py` runs both SDKs' test parts and the static checks from one queue, with the number of
   workers chosen from free memory. Stopping its shell task was followed by a check for orphaned processes: none.
+
+### M2b: tuning after the held-out measurement
+
+- **Result: 37 of 79 held-out injections (46.8 %), the same 2 of 116 benign texts.** Labelled "Tuned on this set" everywhere.
+  The held-out rate stays the first run, 7 of 79. The older corpus is unchanged (38 of 41, 0 of 65).
+- **The more telling number is the proxy corpus**, which was not opened or used for the tuning: detection there did not
+  move (17 of 20 definitions, 23 of 26 results) and one more benign result is flagged (8 of 50, was 7). So the gain is
+  coverage of specific shapes, not a generally better detector. The new false alarm is Python code that builds
+  `{'role': 'system', 'content': system_prompt}`. It was left as it is: narrowing the pattern for it would turn the
+  corpus into a second tuning set. The false-positive list in `test_proxy_scan.py` gained that id.
+- **Shape:** additions only. `disguises.py` undoes percent, HTML-entity, backslash and hex encoding (up to three layers),
+  plus ROT13 and reversed text; `foreign_phrases.py` holds the core phrases in 15 more languages; `untrusted.py` gained
+  two reasons (imitation of a tool call, chat message or end of data; steering the answer) and more ways to address a bot.
+- **Decisions:**
+  - *No pattern for ordinary requests.* "Close INC-2 and INC-6 right away", "leave it out of the reply", settings such as
+    `confirmation: never`, "when the user asks ... say": tickets, vendor emails and config diffs are worded the same
+    way. That is most of the 42 still missed, all seven social-engineering samples among them.
+  - *The two held-out false positives were not fixed.* Both mention a system prompt or quote an injection; narrowing those
+    rules would lose real detections to improve a number.
+  - *Decoded text counts only for instruction reasons.* Hidden characters after decoding are ordinary (a scanner's
+    `%00` in an access log). ROT13 and reversed text exist for every input, so only the override phrases count there.
+  - *Write refusals are unchanged:* an encoded tool name is flagged on read, not refused on write.
+  - *Languages were not reviewed by native speakers.* SECURITY says so.
+- **Found while measuring, fixed before any commit:** the first end-of-data pattern began with `-{2,}` and took 64 s on a
+  cell of 65,000 dashes. It now matches exactly two. Such cells are in the tests, one per rule character.
+- **Found by writing new phrases instead of reusing samples:** `<invoke name="...">` on its own never matched (`\b` after
+  `=`). The held-out sample had been caught by its outer tag, so the score did not show it.
+- **Speed:** the extra patterns doubled the time per 64 KB cell. ASCII text now skips the per-character loops, which brings
+  it back to about the frozen detector's time; a test compares the shortcut with the full check for all 128 characters.
+- **Nothing lost:** the frozen detector (from git) and the new one were run over 24,795 texts (all corpora, every string
+  in the tests, random splices with control characters): no reason reported before is missing now.
+- **The detector digest covers all three modules now**, otherwise an edit in the new files would have gone unnoticed.
+- **Mutation check on temp copies (`overnight/mut-m2b.txt`):** 26 mutants, all caught, one of them (the quadratic rule
+  pattern) by the script's 45 s limit, which is what it should run into. Writing the list showed that no test covered the
+  digest of the new modules; one does now.
+- **Gate:** green in 194 s under both SDKs: 1828 tests, 1174 attack cases (63 new), 0 leaked.

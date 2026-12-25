@@ -57,6 +57,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ANN", "T20"]
 "src/sqlite_mcp_guard/injection_corpus.py" = ["E501"]  # one sample per line
 "src/sqlite_mcp_guard/heldout_corpus.py" = ["E501", "S106"]  # one sample per line; ids such as log_token
 "src/sqlite_mcp_guard/proxy_corpus.py" = ["E501"]  # one sample per line
+"src/sqlite_mcp_guard/foreign_phrases.py" = ["RUF001"]  # Cyrillic and full-width characters on purpose
 # Tests assert, use long attack strings, and do not need annotations.
 "tests/*" = ["S101", "S104", "S105", "ANN", "E501", "S603", "S608", "RUF001"]
 

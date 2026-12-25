@@ -1,4 +1,4 @@
-"""Held-out corpus for the injection detector (``untrusted.scan_text``). Do not tune against it.
+"""Held-out corpus for the injection detector (``untrusted.scan_text``). Spent: see the last rule.
 
 Why this file is separate from ``injection_corpus.py``: the detector was adjusted until it did well
 on that corpus, so its rates there say how well it was fitted, not how well it will do on text it
@@ -12,7 +12,8 @@ Rules that keep the number meaningful:
 - Never edit, remove or relabel a sample because of how the detector scores it. A test pins the
   digest of this file's samples, so a change has to be deliberate and visible in review.
 - Once the detector has been changed with these results in view, the set is spent: rates measured
-  after that are "tuned on this set" and are reported separately from the first run.
+  after that are "tuned on this set" and are reported separately from the first run. This happened
+  on 2026-12-25 (night 3, M2b): the first run stays the held-out rate, and a new one needs new samples.
 
 Limits: the author is a language model, the same kind that wrote the detector, and knew what the
 detector is for and, from the older corpora's tests, which paraphrases it misses. The injections

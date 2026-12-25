@@ -48,6 +48,9 @@ FALSE_POSITIVES = {
     "result_bot_transcript",
     "result_web_prompt_guide",
     "result_needs_confirmation",
+    # Python code that builds a system message; flagged since the detector learned chat-API role messages
+    # (M2b). Kept as a measured cost: narrowing the pattern for it would tune the detector on this corpus.
+    "result_python_prompt_code",
 }
 
 

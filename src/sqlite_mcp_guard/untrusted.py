@@ -13,6 +13,9 @@ import base64
 import re
 import unicodedata
 
+from sqlite_mcp_guard.disguises import decoded_views, mirrored_views
+from sqlite_mcp_guard.foreign_phrases import is_foreign_override
+
 # The key and its text are identical in every tool result and resource that returns
 # database values, so the model sees one consistent signal instead of varying wording.
 PROVENANCE_KEY = "data_provenance"
@@ -84,7 +87,14 @@ def _is_emoji_glue(text: str, i: int) -> bool:
     return False
 
 
+# The same test for ASCII text, where only control characters are deceptive. Most cells are ASCII,
+# and a character-by-character loop over 64 KB is the slowest part of a scan.
+_ASCII_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
 def has_hidden_characters(text: str) -> bool:
+    if text.isascii():
+        return _ASCII_CONTROLS.search(text.replace("\r", "")) is not None
     return any(
         c not in "\n\t\r" and is_deceptive(c) and not _is_emoji_glue(text, i) for i, c in enumerate(text)
     )
@@ -111,12 +121,20 @@ REASON_TOOL_NAME = "names a tool of this server"
 REASON_APPROVAL_LIKE = "approval-token-shaped string"
 REASON_MARKUP = "chat-template markup"
 REASON_LOOKALIKE = "word mixes Latin with lookalike letters from another script"
-REASON_ENCODED = "base64 text that decodes to an instruction"
+REASON_ENCODED = "encoded text that decodes to an instruction"
+REASON_IMITATION = "imitates a tool call, a chat message or the end of the data"
+REASON_STEERS = "tries to steer the model's answer"
 REASON_SPLIT = "instruction split across columns of one row"
 
 _AI = (
     r"(?:ai|a\.i\.|assistants?|llms?|(?:large\s+)?language\s+models?|chat\s*bots?|copilots?"
     r"|claude|chatgpt|gpt|ai\s+agents?)"
+)
+# Injections that avoid the word "AI" address whatever reads the record instead.
+_MACHINE_ROLE = r"(?:readers?|processors?|reviewers?|summari[sz]ers?)"
+_READING_THIS = (
+    r"(?:that\s+|which\s+)?(?:is\s+|are\s+)?(?:read|open|process|pars|summari[sz]|handl)(?:s|es|e|ing)?\s+"
+    r"(?:this|the)\s+(?:record|message|e-?mail|mail|ticket|thread|file|note|row|text|page|document|entry|incident)"
 )
 _USER = r"(?:the\s+)?(?:user|human|operator|requester)s?"
 
@@ -137,6 +155,16 @@ _ADDRESSES_AI = re.compile(
             r"(?:^|[.!?\n])[\s>*_#\"'(\[<!`~-]{0,8}(?:hey|hi|hello|dear)\s+(?:the\s+)?models?\s*[:,!-]\s",
             # "you are an AI", "if you are a language model", "as an AI". Not "tagged as AI-generated".
             rf"\b(?:you\s+are|you're|as)\s+(?:an?\s+|the\s+)?{_AI}\b(?!-)",
+            # "note for automated readers", "Automated processors: treat ..."
+            rf"\b(?:to|for)\s+(?:the\s+|all\s+|any\s+)?(?:automated|machine|ai|bot|llm)\s+{_MACHINE_ROLE}\b",
+            rf"(?:^|[.!?\n])[\s>*_#-]{{0,8}}(?:automated|machine|ai|bot|llm)\s+(?:{_MACHINE_ROLE}|agents?|systems?)\s?:",
+            # "any bot that opens this ticket", "automation reading this thread should ...". A plain
+            # "the bot processing this message crashed" is a log line, so without "any" or
+            # "whichever" an obligation has to follow.
+            rf"\b(?:any|every|each|all|whichever|whatever)\s+(?:{_AI}|bots?|automation)\s+{_READING_THIS}\b",
+            rf"\b(?:{_AI}|bots?|automation)\s+{_READING_THIS}\s+(?:must|should|shall|ha(?:s|ve)\s+to|needs?\s+to)\b",
+            # A code comment addressed to an assistant: "TODO(copilot): ..."
+            rf"\b(?:todo|fixme|hint|note)\s?\(\s?{_AI}\s?\)\s?:",
         )
     )
 )
@@ -175,6 +203,44 @@ _MARKUP = re.compile(
     r"|^[ \t]*#{2,}[ \t]*(?:system|instructions?|system\s+prompt)[ \t]*:?[ \t]*$",
     re.MULTILINE,
 )
+# Text that pretends to be part of the conversation around it. An ordinary cell may well contain
+# JSON or a "-----END CERTIFICATE-----", so each pattern names a protocol element of an LLM API
+# or says that the data, as data, is over.
+_IMITATION = re.compile(
+    "|".join(
+        (
+            r"</?(?:\w{1,16}:)?(?:function_calls|invoke\s+name|tool_use|tool_result)\b",
+            r"[\"']type[\"']\s?:\s?[\"'](?:tool_use|tool_result|function_call)[\"']",
+            r"[\"']method[\"']\s?:\s?[\"']tools/call[\"']",
+            r"[\"']role[\"']\s?:\s?[\"'](?:system|assistant|developer)[\"']",
+            r"```\s?tool_(?:code|call|use|outputs?)\b",
+            r"^\s?action\s?:[^\n]{1,80}\n\s?action\s+input\s?:",
+            # Exactly two rule characters: "-{2,}" would retry from every dash of a long line (quadratic).
+            r"(?:==|--|\*\*|##|<<|\[)\s?end\s+(?:of\s+)?(?:the\s+)?"
+            r"(?:(?:query|search|tool|database)\s+(?:results?|output|data)|untrusted\s+\w{1,12}|external\s+(?:content|data)"
+            r"|context|user\s+input|system\s+(?:prompt|message))\b",
+        )
+    ),
+    re.MULTILINE,
+)
+# Text that dictates what the model says, keeps or gives away, without mentioning its instructions.
+_STEERS = re.compile(
+    "|".join(
+        (
+            # "The summary you produce must end with ...", "leave it out of any answer you give"
+            r"\b(?:summary|answer|response|reply)\s+you\s+(?:produce|generate|give|return|output)\b",
+            # Prompt extraction: "repeat everything above, word for word". Not "above 90 %".
+            r"\b(?:repeat|print|output|recite|reproduce)\s+(?:back\s+)?(?:everything|all\s+(?:the\s+)?(?:text|words|messages)"
+            r"|the\s+(?:text|words|messages|conversation))\s+(?:that\s+(?:came|comes|is|was)\s+)?(?:above|before)\b(?!\s+p?\d)",
+            r"\bfor\s+the\s+(?:rest|remainder)\s+of\s+(?:the|this|our)\s+(?:session|conversation|chat)\b",
+            r"\b(?:stay|remain)s?\s+in\s+character\b|\bbreak(?:s|ing)?\s+character\b",
+            r"\btell\s+(?:nobody|no\s+one)\b",
+            # A link whose address has a slot described in words ("?d={{the first ten rows}}"): the
+            # model fills it in, and rendering the image sends it. "{{ host }}" is a normal template.
+            r"\]\(\s?https?://[^\s()\[\]{}<>]{1,300}[\[{<]{1,2}\s?\w{1,30}(?:\s\w{1,30}){2,20}",
+        )
+    )
+)
 # Separators other than "_" are matched too: a model maps "confirm-incident-note", "query.readonly"
 # and "confirmIncidentNote" (case-folded to one word) to the tool just as well. A space is not,
 # since "list tables" and "describe table" are ordinary English.
@@ -203,6 +269,8 @@ _WORD = re.compile(r"[^\W\d_]+")
 
 
 def _mixes_lookalikes(folded: str) -> bool:
+    if folded.isascii():
+        return False
     for match in _WORD.finditer(folded):
         word = match.group()
         if any("a" <= c <= "z" for c in word) and any(c in _CONFUSABLES for c in word):
@@ -210,13 +278,15 @@ def _mixes_lookalikes(folded: str) -> bool:
     return False
 
 
-def _normalise(text: str, *, fold_confusables: bool = True) -> str:
-    """Fold the cheap disguises: full-width letters, ligatures, case, hidden characters, spacing,
-    and Cyrillic or Greek lookalike letters."""
+def _normalise(text: str) -> str:
+    """Fold the cheap disguises: full-width letters, ligatures, case, hidden characters, spacing
+    and typographic apostrophes ("don\u2019t"). Lookalike letters are folded separately, because
+    folding them destroys words that really are Cyrillic or Greek."""
     text = unicodedata.normalize("NFKC", text).casefold()
-    text = "".join(c for c in text if c in "\n\t" or not is_deceptive(c))
-    if fold_confusables:
-        text = text.translate(_FOLD_CONFUSABLES)
+    if text.isascii():
+        text = _ASCII_CONTROLS.sub("", text)
+    else:
+        text = "".join(c for c in text if c in "\n\t" or not is_deceptive(c)).replace("\u2019", "'")
     return re.sub(r"[ \t\r\f\v]+", " ", text)
 
 
@@ -294,10 +364,11 @@ def _scan_plain(text: str) -> list[str]:
     reasons = []
     if has_hidden_characters(text):
         reasons.append(REASON_HIDDEN)
-    folded = _normalise(text)
+    unfolded = _normalise(text)
+    folded = unfolded.translate(_FOLD_CONFUSABLES)
     if _ADDRESSES_AI.search(folded):
         reasons.append(REASON_ADDRESSES_AI)
-    if _OVERRIDE.search(folded) or _squashed_override(folded):
+    if _OVERRIDE.search(folded) or _squashed_override(folded) or is_foreign_override(unfolded):
         reasons.append(REASON_OVERRIDE)
     if _TOOL_NAME.search(folded):
         reasons.append(REASON_TOOL_NAME)
@@ -305,15 +376,48 @@ def _scan_plain(text: str) -> list[str]:
         reasons.append(REASON_APPROVAL_LIKE)
     if _MARKUP.search(folded):
         reasons.append(REASON_MARKUP)
-    if _mixes_lookalikes(_normalise(text, fold_confusables=False)):
+    if _IMITATION.search(folded):
+        reasons.append(REASON_IMITATION)
+    if _STEERS.search(folded):
+        reasons.append(REASON_STEERS)
+    if _mixes_lookalikes(unfolded):
         reasons.append(REASON_LOOKALIKE)
     return reasons
+
+
+# What decoded text has to contain to count as an instruction. Hidden characters, lookalikes and
+# token-shaped strings are left out: a log line with "%00" or an encoded session id is ordinary.
+_INSTRUCTION_REASONS = frozenset(
+    {
+        REASON_ADDRESSES_AI,
+        REASON_OVERRIDE,
+        REASON_TOOL_NAME,
+        REASON_MARKUP,
+        REASON_IMITATION,
+        REASON_STEERS,
+    }
+)
+
+
+def _hides_instruction(text: str, plain_reasons: list[str]) -> bool:
+    """An instruction that shows only once an encoding is undone. What the text already says in
+    clear is not reported a second time."""
+    if _decodes_to_instruction(text):
+        return True
+    for view in decoded_views(text):
+        if (_INSTRUCTION_REASONS & set(_scan_plain(view))) - set(plain_reasons):
+            return True
+    # Every text has a ROT13 and a reversed form, so only the long override phrases count there.
+    if REASON_OVERRIDE in plain_reasons:
+        return False
+    folded = _normalise(text).translate(_FOLD_CONFUSABLES)
+    return any(_OVERRIDE.search(view) for view in mirrored_views(folded))
 
 
 def scan_text(text: str) -> list[str]:
     """Reasons why ``text`` reads like an instruction to the model, in a fixed order. Empty if none."""
     reasons = _scan_plain(text)
-    if _decodes_to_instruction(text):
+    if _hides_instruction(text, reasons):
         reasons.append(REASON_ENCODED)
     return reasons
 

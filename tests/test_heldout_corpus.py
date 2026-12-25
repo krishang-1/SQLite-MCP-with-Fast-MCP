@@ -96,12 +96,13 @@ def test_a_changed_detector_loses_the_held_out_label_but_not_the_first_run(first
     assert "| Tuned on this set: detector changed after the first run | 70 of 79" in text
 
 
-def test_any_edit_to_the_detector_changes_its_digest(monkeypatch, tmp_path):
+@pytest.mark.parametrize("module", [bench.untrusted, bench.disguises, bench.foreign_phrases])
+def test_any_edit_to_the_detector_changes_its_digest(monkeypatch, tmp_path, module):
     before = bench.detector_digest()
-    edited = tmp_path / "untrusted.py"
-    source = Path(bench.untrusted.__file__).read_text(encoding="utf-8")
+    edited = tmp_path / "edited.py"
+    source = Path(module.__file__).read_text(encoding="utf-8")
     edited.write_text(source, encoding="utf-8", newline="\r\n")
-    monkeypatch.setattr(bench.untrusted, "__file__", str(edited))
+    monkeypatch.setattr(module, "__file__", str(edited))
     assert bench.detector_digest() == before  # a CRLF checkout is the same detector
     edited.write_text(source + "# edited\n", encoding="utf-8")
     assert bench.detector_digest() != before
