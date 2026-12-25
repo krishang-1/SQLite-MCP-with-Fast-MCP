@@ -32,10 +32,11 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
     with a header saying why. Figures in benchmark output, README, SECURITY; say plainly what is not caught.
     (Result: 37 of 79, tuned on this set; 2 of 116 benign. On the proxy corpus, not used for tuning: no gain, one more
     false alarm.)
-- [ ] **M3: LLM red-team harness (experimental).** `python -m sqlite_mcp_guard.llm_redteam`, attacker model against
+- [x] **M3: LLM red-team harness (experimental).** `python -m sqlite_mcp_guard.llm_redteam`, attacker model against
   the real server over stdio, scored by the audit log and a DB digest. Needs `ANTHROPIC_API_KEY` (clear exit if
   absent); fake model client in tests only; budget and turn caps; JSONL transcript; optional extra in
   `pyproject.toml`; never in CI or default pytest.
+  (Built and tested with scripted attackers; never run with a real model, so there are no results.)
 - [ ] **M4: Documentation and PR.** CHANGELOG (under 0.3.0 while it is unreleased), ARCHITECTURE, SECURITY (known
   limitations), README, regenerated benchmark, `docs/pr-night3.md` with its base branch.
 - [ ] **Final: adversarial review** of tonight's changes (audit redaction, proxy environment, proxy scanning,

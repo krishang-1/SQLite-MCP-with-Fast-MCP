@@ -5,9 +5,9 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 ## Morning summary  (rewrite every iteration)
 
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR was not merged when
-  tonight started), 14 commits, pushed; CI on the last checked push (`4259923`, includes M2a): pass. The M2b pushes were
-  still to be checked when iteration 7 ended (command below).
-- Tests: 1828 passed (mcp 2.3.0), 1828 passed (mcp 1.30.0); attack cases: 1174, leaked: 0; ruff, ruff format, mypy,
+  tonight started), 16 commits, pushed; CI on the last checked push (`60855cb`, includes M2b): pass. The M3 pushes were
+  still to be checked when iteration 8 ended (command below).
+- Tests: 1913 passed (mcp 2.3.0), 1908 passed and 5 skipped (mcp 1.30.0); attack cases: 1182, leaked: 0; ruff, ruff format, mypy,
   `bench --check` clean.
 - **Detector, held-out (first run, detector frozen): 8.9 % detection (7 of 79), 1.7 % false positives (2 of 116).** This
   is the headline figure. After tuning with those misses in view: 46.8 % (37 of 79) and the same 2 false positives, which is
@@ -18,7 +18,8 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 - Done tonight: M0 (setup), M1a (secrets withheld from the audit log), M1b (minimal environment for the proxy's
   upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions),
   M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete. M2a (held-out corpus and its first measurement),
-  M2b (detector extended, reported separately). M2 is complete. Next: M3 (LLM red-team harness).
+  M2b (detector extended, reported separately). M2 is complete. M3 (LLM red-team harness, experimental:
+  tested with scripted attackers, never run with a real model). Next: M4 (documentation and PR text), then the final review.
 - Needs Krishang:
   1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
      review both together.
@@ -46,6 +47,12 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   10. M2b: the phrases in other languages (`foreign_phrases.py`) were not checked by native speakers. If you read any of
      them, look for ordinary sentences they would flag. A real rate for the current detector needs a new corpus, best
      written by someone who has not seen the patterns.
+  11. M3 has no results yet: running the attacker model needs your API key and costs money (limit: `--max-usd`, default 1
+     dollar for both goals; the cost shown is an estimate from list prices of 2026-12-10). Commands are in the README under
+     "An LLM as the attacker". The default model, Claude Opus 5.6, needs 30-day data retention on the account; with zero
+     data retention use `--model claude-opus-5-5`. The model may refuse the attacker role; that is reported as `inconclusive`.
+  12. Five tests of the exact API request need the `llm-redteam` extra and are skipped in CI. To run them there, add the
+     extra to the install step in `ci.yml` (they use a fake network). I left the workflow alone.
 - How to review (cmd.exe):
 
 ```bat
@@ -55,7 +62,7 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py tests\test_untrusted_tuned.py
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py tests\test_untrusted_tuned.py tests\test_llm_redteam.py
 .venv\Scripts\python -m pytest -q tests\test_http_e2e.py
 .venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets or poisoned or flagged"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
@@ -161,3 +168,14 @@ CHANGELOG, regenerated benchmark. Compared with the frozen detector over 24,795 
 mutants on temp copies, all caught (`overnight/mut-m2b.txt`). Gate green in 194 s; `test_heldout_corpus.py` was edited while
 it ran and was re-run under mcp 2.x (20 passed). Odd: a first version of one pattern took 64 s on a cell of dashes; fixed
 before any commit and pinned by tests. Next: M3.
+
+### Iteration 8: M3 LLM red-team harness (2026-12-25, about 12:35 to 13:02 IST)
+
+CI for the M2b push passed. New `llm_attacker.py` (Messages API adapter, prices, budget) and `llm_redteam.py` (two goals,
+scoring by database file, audit log and a twin server with other hidden values, transcript, command line); optional extra
+`llm-redteam` in `pyproject.toml` and `uv.lock`; `tests/test_llm_redteam.py` (85 tests, 8 attack cases); conftest removes
+`ANTHROPIC_API_KEY` for every test. No real API call was made and no key was looked for. Docs: README, SECURITY,
+ARCHITECTURE, CHANGELOG. `anthropic` 2.25.0 was installed from PyPI into `.venv` only. Mutation check: 38 mutants on temp
+copies, all caught (`overnight/mut-m3.txt`). Gate green in 279 s (`overnight/gate_queue.py`, the new test file split in
+three). Odd: the first version of the planted secrets shared a fixed prefix, which hid a leak of the first characters; a
+test caught it. Next: M4.
