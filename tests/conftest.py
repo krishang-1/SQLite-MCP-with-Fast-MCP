@@ -54,6 +54,12 @@ def _forget_registered_secrets():
     redaction.forget_secrets()
 
 
+@pytest.fixture(autouse=True)
+def _no_paid_api_calls(monkeypatch):
+    """Whatever the developer's shell exports, no test may reach the paid API of the LLM harness."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()

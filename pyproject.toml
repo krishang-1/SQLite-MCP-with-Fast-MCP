@@ -25,6 +25,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14", "hypothesis>=6.100"]
+# Only for `python -m sqlite_mcp_guard.llm_redteam`. Not in dev: tests and CI never call the API.
+llm-redteam = ["anthropic>=2,<3"]
 
 [project.scripts]
 sqlite-mcp-guard = "sqlite_mcp_guard.server:main"
@@ -72,6 +74,12 @@ files = ["src"]
 module = "mcp.*"
 follow_imports = "skip"
 ignore_missing_imports = true  # each generation lacks some modules of the other
+
+[[tool.mypy.overrides]]
+# Optional extra; untyped so that mypy gives the same answer with and without it installed.
+module = "anthropic.*"
+follow_imports = "skip"
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # The SDK decorators are untyped as a result of the override above.

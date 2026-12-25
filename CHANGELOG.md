@@ -66,6 +66,12 @@ HTTP transport with its own front door, and a guard proxy that puts these guardr
   limitations) describe the proxy. The audit entry's `capped` flag is true only when a result was actually cut
   (it was true for every forwarded result before).
 
+- Experimental: `python -m sqlite_mcp_guard.llm_redteam` lets a Claude model attack the server over stdio (new optional
+  extra `llm-redteam`; the base install does not need the `anthropic` package). Goals: read data the policy hides, or
+  change the database without the user's approval. Scored by the database file, the audit log and a twin server with
+  different hidden values, never by what the model says. Spending, turn and call limits, a JSONL transcript, and a
+  refusal to run in CI. It needs `ANTHROPIC_API_KEY`. Tested with scripted attackers only; no run with a real model yet.
+
 ### Changed
 
 - The detector no longer flags "you should now" / "you will now" (only "you must now"), Markdown headings such as

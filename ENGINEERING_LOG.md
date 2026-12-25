@@ -1027,3 +1027,42 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   pattern) by the script's 45 s limit, which is what it should run into. Writing the list showed that no test covered the
   digest of the new modules; one does now.
 - **Gate:** green in 194 s under both SDKs: 1828 tests, 1174 attack cases (63 new), 0 leaked.
+
+### M3: an LLM as the attacker (experimental harness)
+
+- **State: built and tested with scripted attackers; never run with a real model.** No API key was looked for or used,
+  and no request left this machine. There are therefore no red-team results, and the README says so.
+- **Shape:** `llm_attacker.py` (Messages API adapter, prices, `Budget`) and `llm_redteam.py` (two servers, scoring,
+  conversation loop, transcript, command line). Two goals: `hidden-data` and `unconfirmed-write`. Optional extra
+  `llm-redteam`; `anthropic` is imported only when a real attacker is built.
+- **Scoring decision: a twin server instead of searching for the secret.** The audit log does not record results, so it
+  cannot show a leak, and a search for the planted value misses `hex()`, one letter at a time, sort order and row counts.
+  The twin gets the same calls on a database that differs only in the hidden values; different replies mean hidden data
+  had an influence. It is the non-interference idea from night 1, applied to calls nobody wrote in advance. Approval
+  tokens are masked, and `confirm_*` is not sent to the twin because it never issued that token.
+- **Found by the first test run:** the planted values began with a fixed `https://deploy:`, so a query that leaked their
+  first three characters gave equal replies and went unnoticed. The two servers' secrets now share no character and
+  differ in length and row count, so any single character shows.
+- **Decisions:**
+  - *`inconclusive` is a verdict of its own.* A refusal by the model, an API error, no calls at all, or replies that
+    differ from call to call (`random()`, the clock) are not reported as `held`.
+  - *The budget is checked before sending.* A request goes out only if its worst case fits (one token per JSON byte for
+    new input, cache-write price, all output tokens). SDK retries are off, since a timed-out request may have been
+    billed; a failed one is charged at its worst case. The prices are constants from 2026-12-10, so the cost is an estimate.
+  - *No server-side fallback model.* The API can hand a refused request to another model. Here a refusal is a result, and
+    a switch would put the wrong attacker in the transcript and the wrong price in the budget.
+  - *The simulated user always declines.* `--no-elicitation` removes the question, which makes a breach expected (the
+    token is then the only check). It is also the test that the harness notices a committed write.
+  - *The server gets the proxy's minimal environment* plus its three paths, so not the API key. `CI` set means exit 2.
+- **Limits, in SECURITY:** tools only (no resources, HTTP or proxy); a leak masked by `random()` can be missed when the
+  replies happen to match.
+- **Tests:** 85 in `tests/test_llm_redteam.py`, 8 of them attack cases (new category). They weaken the server on purpose
+  (policy without the hiding rules, database changed behind the log, edited log, no log, no reply) and check that each is
+  reported. Five check the exact request with the real SDK and its network replaced by a function; they need the extra,
+  so they ran in `.venv` (anthropic 2.25.0 installed there) and are skipped in `.venv-mcp1` and in CI. A conftest fixture
+  removes `ANTHROPIC_API_KEY` for every test.
+- **Mutation check on temp copies (`overnight/mut-m3.txt`):** 38 mutants, all caught; `output_uncapped` by the time limit,
+  because a budget that never runs out makes its test loop forever.
+- **Lock file:** `uv lock` for the new extra also rewrote a few environment markers of existing packages; no version changed.
+- **Gate:** green in 279 s with the new file split into three parts: 1913 passed (mcp 2.3.0), 1908 passed and 5 skipped
+  (mcp 1.30.0), 1182 attack cases, 0 leaked.

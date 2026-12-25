@@ -132,6 +132,7 @@ sequenceDiagram
 | `redaction.py` | Secrets withheld from audit entries before they are hashed |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
 | `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |
+| `llm_redteam.py`, `llm_attacker.py` | Experimental: an attacker model against the server over stdio, scored from the audit log, the database file and a twin server; the API adapter and the spending limit. Needs the `llm-redteam` extra, never imported by the server |
 | `injection_corpus.py` | Injection and benign texts the detector was tuned on, for the detector's detection and false-positive rates in the benchmark |
 | `heldout_corpus.py`, `heldout_first_run.json` | Texts written while the detector was frozen, and what it scored the first time it saw them. The detector was later extended with those results in view, so only the first run is a held-out rate; the server does not import them |
 | `seed.py` | Demo database |
@@ -163,6 +164,7 @@ sequenceDiagram
 | The proxy's marker is a content block, not a change to the result's data | The server can put its marker inside its own JSON; the proxy cannot do that to another server's text or `structuredContent` without breaking it. A first block of its own works for every result, and an upstream can only imitate it further down. |
 | The proxy unescapes JSON-like text instead of parsing it | A parser drops repeated keys and gives up on JSON inside prose, one object per line or a cut-off result. Splitting at quotes and resolving escapes covers those too, in linear time. |
 | HTTP without a token needs `--no-auth`, on loopback too | "Only this machine" still means every program and account on it. A missing or empty variable should stop the server, not open it, so running open takes a flag that nothing else implies. |
+| The LLM harness compares two servers instead of searching replies for the secret | A secret can come back in hex, one letter at a time or as a row count. Two databases that differ only in the hidden values give equal replies unless hidden data had an influence, whatever its form. |
 | Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).
