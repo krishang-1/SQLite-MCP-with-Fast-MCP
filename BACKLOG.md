@@ -8,7 +8,7 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
 
 - [x] **M0: Setup.** Branch `overnight-2026-12-25`, this backlog, fresh `PROGRESS.md`, "Night 3" section in
   `ENGINEERING_LOG.md`, baseline gate.
-- [ ] **M1: Fix the open security items from the v0.3.0 final review.** Each fix has a test that fails without it, and
+- [x] **M1: Fix the open security items from the v0.3.0 final review.** Each fix has a test that fails without it, and
   an attack test where it is a security property.
   - [x] M1a. Audit log redaction: token-shaped strings and anything the write-side refusal treats as a secret are
     redacted in every audit entry (not only `propose_*`). Hash chain stays valid; `sqlite-mcp-audit verify` still
@@ -22,7 +22,7 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
     server's. Measure false positives on benign tool output.
     (Result: 17 of 20 poisoned definitions and 23 of 26 injected results flagged; false positives 5 of 40 and 7 of 50.
     Untuned; the causes are listed in the engineering log as input for M2's tuning step.)
-  - [ ] M1d. Token on loopback: HTTP transport requires a token always; explicit `--no-auth` works only on loopback
+  - [x] M1d. Token on loopback: HTTP transport requires a token always; explicit `--no-auth` works only on loopback
     and warns on stderr. Tests, README, SECURITY, CHANGELOG; recorded under "Needs Krishang" for a veto.
 - [ ] **M2: Held-out measurement of the injection detector.**
   - [ ] Freeze the detector; write a new held-out corpus (at least 60 injections in styles the existing corpus does not

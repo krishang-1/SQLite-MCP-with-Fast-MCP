@@ -5,17 +5,17 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 ## Morning summary  (rewrite every iteration)
 
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR was not merged when
-  tonight started), 7 commits, pushed; CI on the last checked push (`86c3198`, includes M1b): pass. The M1c push was
-  still to be checked when iteration 4 ended (command below).
-- Tests: 1473 passed under mcp 2.3.0 in one run; under mcp 1.30.0 1470 of 1473 passed first time and the three
-  time-limit failures passed on a re-run (busy machine, see iteration 4); attack cases: 1039, leaked: 0; ruff, ruff format,
-  mypy, `bench --check` clean.
+  tonight started), 9 commits, pushed; CI on the last checked push (`daf3707`, includes M1c): pass. The M1d push was
+  still to be checked when iteration 5 ended (command below).
+- Tests: 1552 of 1553 passed, and the one time-limit failure passed on a re-run (busy machine) (mcp 2.3.0), 1553 passed (mcp 1.30.0); attack cases: 1111, leaked: 0; ruff, ruff format, mypy,
+  `bench --check` clean.
 - Detector: held-out rates not measured yet (M2). Tuned-set rates from night 2: 92.7 % detection (38 of 41), 0.0 %
   false positives (0 of 65), on the corpus it was tuned against.
 - Proxy scan (new corpus, first run, nothing tuned): 17 of 20 poisoned tool definitions and 23 of 26 injected results
   flagged; false positives 5 of 40 definitions (12.5 %) and 7 of 50 results (14.0 %).
 - Done tonight: M0 (setup), M1a (secrets withheld from the audit log), M1b (minimal environment for the proxy's
-  upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions).
+  upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions),
+  M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete.
 - Needs Krishang:
   1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
      review both together.
@@ -33,6 +33,9 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
      description says "never ... without asking the user" is hidden. Decide after M2 whether to tune that.
   7. A Git Bash `sleep.exe` (PID 25716, started 11:02:50, before iteration 4) was using a full CPU core during the runs.
      Iteration 4 did not start it and left it alone; end it in Task Manager if it is still there.
+  8. M1d changes behaviour you may want to veto: `--transport http` without a token now refuses to start, on loopback
+     too. `--no-auth` restores the old behaviour (loopback only, with a warning). To undo it, revert the M1d commit.
+     `docs/pr-v0.3.0.md` still describes the old behaviour, which is correct for that branch.
 - How to review (cmd.exe):
 
 ```bat
@@ -42,7 +45,8 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py
+.venv\Scripts\python -m pytest -q tests\test_http_e2e.py
 .venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets or poisoned or flagged"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
 ```
@@ -112,3 +116,15 @@ read timeout while four copies ran at once on a busy machine; alone it passed. T
 such failures with the CPU at 100 %: two proxies took over 20 s to answer `initialize` (start-up), and the detector's
 2 s linear-time bound came out at 2.001 s. Both proxy halves were re-run in full and the detector files separately, all
 passed; no limit was changed. Next: M1d (token on loopback).
+
+### Iteration 5: M1d token on loopback (2026-12-25, about 11:51 to 12:05 IST)
+
+CI for the M1c push passed. `check_bind` refuses to listen without a token on any address; new `--no-auth` flag
+(loopback only; refused with `--allow-remote`, with a configured token and over stdio; warning on stderr).
+`HttpGuardConfig` needs exactly one of a token and `no_auth`; without a token `HttpGuard` serves only loopback peer
+addresses. Options can no longer be abbreviated. Files: `http_guard.py`, `http_transport.py`, `server.py`,
+`tests/test_http_guard.py`, `tests/test_http_e2e.py` (72 new attack cases), README, SECURITY, ARCHITECTURE, CHANGELOG.
+Two tests that asserted the old behaviour now assert the new one. Mutation check: 13 mutants on temp copies, all caught
+(`overnight/mut-m1d.txt`). Odd: the HTTP start-up tests set two variable names nothing reads, so their servers used the
+repo's own `incidents.db` and `audit.jsonl`; the new live test wrote two `SELECT 1` entries to a new `audit.jsonl`
+there, which I removed after checking its content. `incidents.db` was not modified. Names fixed. Gate: 1553 passed under mcp 1.30.0; 1552 of 1553 under mcp 2.3.0, where `test_stdout_carries_only_json_rpc` hit its 20 s read timeout with the CPU at 100 % and passed in 5 s re-run on its own. Next: M2 (held-out corpus).
