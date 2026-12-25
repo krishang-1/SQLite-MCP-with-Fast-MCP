@@ -13,7 +13,7 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
   - [x] M1a. Audit log redaction: token-shaped strings and anything the write-side refusal treats as a secret are
     redacted in every audit entry (not only `propose_*`). Hash chain stays valid; `sqlite-mcp-audit verify` still
     works on old logs.
-  - [ ] M1b. Proxy environment: minimal default environment for the upstream (`PATH`, `SYSTEMROOT`, `TEMP`,
+  - [x] M1b. Proxy environment: minimal default environment for the upstream (`PATH`, `SYSTEMROOT`, `TEMP`,
     `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and the like) plus an explicit `[upstream] env = [...]`
     allowlist. Document passing an API key on purpose. Test with a secret in the parent's environment and a fake
     upstream that echoes its environment.

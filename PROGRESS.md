@@ -5,15 +5,14 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 ## Morning summary  (rewrite every iteration)
 
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR is not merged,
-  `origin/main` is `f71b9c6`), 3 commits, pushed; CI on the M0 push: pass. The M1a push (`ea190ed`) was still
-  running when iteration 2 ended (check with the command below).
-- Tests: 1270 collected. Full gate on a machine at 100 % CPU from other projects' jobs: 1268 passed under mcp 2.3.0
-  and 1268 under mcp 1.30.0, the failures being timing tests only (the detector's 2 s bounds and one proxy
-  elicitation case with a 20 s read timeout); those files plus the new test file (274 tests) then passed under both
-  SDKs when the load dipped. Attack cases: 942, leaked: 0 (benchmark); ruff, ruff format, mypy, `bench --check` clean.
+  `origin/main` is `f71b9c6`), 5 commits, pushed; CI on the last checked push (`f8b0e19`, includes M1a): pass. The
+  M1b push was running when iteration 3 ended (check with the command below).
+- Tests: 1300 passed under mcp 2.3.0 (13 min 33 s, machine under load) and 1300 under mcp 1.30.0; attack cases: 964,
+  leaked: 0; ruff, ruff format, mypy, `bench --check` clean.
 - Detector: held-out rates not measured yet (M2). Tuned-set rates from night 2: 92.7 % detection (38 of 41), 0.0 %
   false positives (0 of 65), on the corpus it was tuned against.
-- Done tonight: M0 (setup), M1a (secrets withheld from the audit log).
+- Done tonight: M0 (setup), M1a (secrets withheld from the audit log), M1b (minimal environment for the proxy's
+  upstream, `[upstream] env` allowlist).
 - Needs Krishang:
   1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
      review both together.
@@ -22,6 +21,9 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   3. M1a: audit logs written before this change still hold whatever was sent in clear (for example a pasted approval
      token). They were not rewritten (that would break the chain). To purge, archive and reset the log as SECURITY.md
      says.
+  4. M1b is a breaking change for proxy users: an upstream that relied on inherited variables (this server's
+     `SQLITE_MCP_DB_PATH`, an API key) now needs them listed under `[upstream] env` in the proxy policy. There is
+     deliberately no "inherit everything" switch. The README's Claude Desktop example shows the two names to add.
 - How to review (cmd.exe):
 
 ```bat
@@ -31,7 +33,8 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py
+.venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
 ```
 
@@ -66,3 +69,19 @@ exposure"), conftest clears the secret registry after each test. Docs: CHANGELOG
 fixed"), SECURITY (threat row, limitation), README (audit section, attack count 942), ARCHITECTURE (module row,
 decision). Mutation check: 16 mutants on temp copies, all caught (`overnight/mut-m1a.txt`). Odd: the gate's timing
 tests failed under load, and a clean `git archive HEAD` copy failed the same proxy test, so it is load; re-runs passed.
+
+### Iteration 3: M1b proxy upstream environment (2026-12-25, about 10:55 to 11:55 IST)
+
+CI for the M1a push was cancelled by the next push (same code); the run on `f8b0e19` passed. New
+`src/sqlite_mcp_guard/proxy_env.py` (base set of start-up variables plus policy names; case-folded on Windows, exact on
+POSIX), `[upstream] env` in `proxy_policy.py` (plain names, no wildcards, no duplicates ignoring case, at most 64, at
+most 128 characters), wired into `proxy_relay.main` (`env=`, missing names logged by name). Tests: new
+`tests/test_proxy_env.py` (28 tests, 20 attack cases in the new category "proxy upstream environment"), two
+end-to-end attack tests with new fake-upstream modes `env:` and `envnames`; the existing proxy tests' policies now
+list what they need (`FAKE_UPSTREAM_LOG`, `SQLITE_MCP_DB_PATH`, `SQLITE_MCP_AUDIT_PATH`, `PYTHONPATH`), and the
+shared fixture asserts the upstream's log exists so "never forwarded" checks cannot pass vacuously. Docs: README
+(policy table, environment paragraph, Desktop example, attack count 964), `proxy.example.toml`, SECURITY (trust model,
+threat row, limitation rewritten), CHANGELOG (0.3.0, with an upgrade note), ARCHITECTURE (module row, decision).
+Mutation check: 11 mutants on temp copies, all caught (`overnight/mut-m1b.txt`). Gate green first time: 1300 passed
+under both SDKs, 964 attack cases, 0 leaked. Odd: the in-place Python edits wrote CRLF; `.gitattributes`
+(`eol=lf`) normalised them on commit, and the diff is only the real changes.
