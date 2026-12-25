@@ -37,7 +37,7 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
   absent); fake model client in tests only; budget and turn caps; JSONL transcript; optional extra in
   `pyproject.toml`; never in CI or default pytest.
   (Built and tested with scripted attackers; never run with a real model, so there are no results.)
-- [ ] **M4: Documentation and PR.** CHANGELOG (under 0.3.0 while it is unreleased), ARCHITECTURE, SECURITY (known
+- [x] **M4: Documentation and PR.** CHANGELOG (under 0.3.0 while it is unreleased), ARCHITECTURE, SECURITY (known
   limitations), README, regenerated benchmark, `docs/pr-night3.md` with its base branch.
 - [ ] **Final: adversarial review** of tonight's changes (audit redaction, proxy environment, proxy scanning,
   `--no-auth`, the harness). Fixes with tests, morning summary, `overnight/STOP`.

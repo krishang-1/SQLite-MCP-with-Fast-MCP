@@ -4,10 +4,10 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR was not merged when
-  tonight started), 16 commits, pushed; CI on the last checked push (`60855cb`, includes M2b): pass. The M3 pushes were
-  still to be checked when iteration 8 ended (command below).
-- Tests: 1913 passed (mcp 2.3.0), 1908 passed and 5 skipped (mcp 1.30.0); attack cases: 1182, leaked: 0; ruff, ruff format, mypy,
+- Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; v0.3.0 was not merged when tonight
+  started), 18 commits, pushed; CI on the last checked push (`d4e7ee2`, includes M3): pass. The M4 push was still to be
+  checked when iteration 9 ended (command below).
+- Tests: 1928 passed (mcp 2.3.0), 1923 passed and 5 skipped (mcp 1.30.0); attack cases: 1182, leaked: 0; ruff, ruff format, mypy,
   `bench --check` clean.
 - **Detector, held-out (first run, detector frozen): 8.9 % detection (7 of 79), 1.7 % false positives (2 of 116).** This
   is the headline figure. After tuning with those misses in view: 46.8 % (37 of 79) and the same 2 false positives, which is
@@ -19,10 +19,12 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions),
   M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete. M2a (held-out corpus and its first measurement),
   M2b (detector extended, reported separately). M2 is complete. M3 (LLM red-team harness, experimental:
-  tested with scripted attackers, never run with a real model). Next: M4 (documentation and PR text), then the final review.
+  tested with scripted attackers, never run with a real model). M4 (documentation checked against the code, `docs/pr-night3.md`).
+  Next: the final adversarial review.
 - Needs Krishang:
-  1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
-     review both together.
+  1. There is no PR for v0.3.0 yet: `overnight-2026-12-17` is pushed but `gh pr list` shows only PR 1 (merged). Tonight's
+     branch stacks on it. Open that PR first (text: `docs/pr-v0.3.0.md`) and then tonight's (`docs/pr-night3.md`), or one
+     PR for both into `main`.
   2. This machine was at 99-100 % CPU from other projects' jobs during tonight's gate runs. The detector timing tests
      (2 s bounds) and the proxy end-to-end tests (20 s read timeouts) are sensitive to that. No bound was widened.
   3. M1a: audit logs written before this change still hold whatever was sent in clear (for example a pasted approval
@@ -53,6 +55,8 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
      data retention use `--model claude-opus-5-5`. The model may refuse the attacker role; that is reported as `inconclusive`.
   12. Five tests of the exact API request need the `llm-redteam` extra and are skipped in CI. To run them there, add the
      extra to the install step in `ci.yml` (they use a fake network). I left the workflow alone.
+  13. M4: `docs/pr-v0.3.0.md` describes the older branch, so three of its notes (no token on loopback, whole environment to
+     the upstream, results not scanned) no longer hold after tonight. `docs/pr-night3.md` says so.
 - How to review (cmd.exe):
 
 ```bat
@@ -62,7 +66,7 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py tests\test_untrusted_tuned.py tests\test_llm_redteam.py
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py tests\test_untrusted_tuned.py tests\test_llm_redteam.py tests\test_docs.py
 .venv\Scripts\python -m pytest -q tests\test_http_e2e.py
 .venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets or poisoned or flagged"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
@@ -179,3 +183,13 @@ ARCHITECTURE, CHANGELOG. `anthropic` 2.25.0 was installed from PyPI into `.venv`
 copies, all caught (`overnight/mut-m3.txt`). Gate green in 279 s (`overnight/gate_queue.py`, the new test file split in
 three). Odd: the first version of the planted secrets shared a fixed prefix, which hid a leak of the first characters; a
 test caught it. Next: M4.
+
+### Iteration 9: M4 documentation and PR text (2026-12-25, about 12:59 to 13:12 IST)
+
+CI for the M3 push passed. Checked README, SECURITY, ARCHITECTURE and CHANGELOG against the code. Changed: the demo transcript
+was the 0.2.0 recording (re-recorded, with a new step that reads the planted note); SECURITY has a section on what the detector
+misses; CHANGELOG has "Upgrading from 0.2.0"; new `docs/pr-night3.md` (base branch `overnight-2026-12-17`). The benchmark was
+regenerated without any change, and a wheel built from the tree contains the new modules and `heldout_first_run.json`. New
+`tests/test_docs.py` (15 tests, no attack cases): names, links and options in the docs must exist, the transcript must be
+current. No file under `src` changed. Mutation check: 12 mutants on temp copies, all caught (`overnight/mut-m4.txt`). Gate
+green in 314 s under both SDKs. Next: the final adversarial review.
