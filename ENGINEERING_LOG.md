@@ -761,3 +761,20 @@ Same structure as above: architecture changes, issues, decisions, newest last.
 - **Mutation check on temp copies:** 11 mutants (one per fix, plus each old line-crossing pattern), all caught,
   unmutated copy passes. The old addressing prefix made the pytest run outlast the script's timeout, so it was
   confirmed in-process instead: 183 s on 16 K newlines against the test's 2 s bound on 65 K.
+
+## Night 3 (2026-12-25, v0.3 hardening)
+
+Goal: close the four open security items from the v0.3.0 final review (audit redaction, proxy environment, proxy
+result scanning, a token on loopback), measure the injection detector on a held-out corpus, then an experimental LLM
+red-team harness. Same structure as above: architecture changes, issues, decisions, newest last.
+
+### M0: setup and baseline
+
+- **Base branch:** `origin/main` is still `f71b9c6` and does not contain `e703e61`, so the v0.3.0 PR is not merged
+  (`gh pr list` shows only #1, merged). `overnight-2026-12-25` is branched from `overnight-2026-12-17` (`e703e61`)
+  and stacks on the open PR. Consequence for M4: tonight's changes go under CHANGELOG 0.3.0 (still unreleased), and
+  `docs/pr-night3.md` names `overnight-2026-12-17` as its base unless that has changed by then.
+- **Shared machine (new trap for timings):** other projects' test suites, a pip install and a data job ran at the same
+  time as the baseline gate, so wall times tonight are not comparable with night 2's (3 min per pytest run then).
+  Timing-bound tests (the detector's linear-time tests, the proxy's elicitation timeout) are the ones to watch if
+  anything flakes: re-run before suspecting the code, and never widen a bound to make a loaded machine pass.

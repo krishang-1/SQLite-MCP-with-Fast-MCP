@@ -1,48 +1,38 @@
-# Backlog: night 2 (v0.3, "from local demo to something you could deploy")
+# Backlog: night 3 (v0.3 hardening, started 2026-12-25)
 
 Priority order. An item is ticked only when the full gate is green under both mcp 1.x and 2.x.
-The first night's backlog (v0.2, M0-M10) is in git history.
+Night 2's backlog (v0.3: N0-N4 and the final review) is in git history.
 
-- [x] **N0: Setup and doc fix.** Branch, fresh `BACKLOG.md` / `PROGRESS.md`, Night 2 log section,
-  Claude Desktop config locations (installer and Microsoft Store) in the README, baseline gate.
-- [x] **N1: Untrusted-content handling (indirect prompt injection).**
-  - [x] Provenance marker on query results and `incidents://`, plus a line in tool descriptions and `db://guardrails-policy`.
-  - [x] Detector for instruction-like cells, `content_warnings` (row/column, reason), audited; policy `warn` (default) or `redact`.
-  - [x] `propose_*` refuses tool names, token-shaped strings and invisible characters in reason/note text.
-  - [x] Injection and benign corpora; detection and false-positive rates in the benchmark.
-  - [x] Attack tests: planted note #11, homoglyphs, splitting across columns, base64-looking blobs; limits documented.
-- [x] **N2: Secure HTTP transport.** Streamable HTTP, loopback by default, `--allow-remote` + token for anything else,
-  bearer auth (env var or file, constant-time), 401 audited and rate-limited, Origin/Host checks, body limit,
-  no tokens in query strings, both SDKs or a clear startup error, real-server tests and corpus sample over HTTP.
-  - [x] N2a: front-door checks (`http_guard.py`): URL credentials, Host/Origin, duplicate headers, constant-time bearer
-    auth, 401 audited, per-address lockout (429), body limit; bind and token-loading startup checks. Real-server tests
-    against a stub app.
-  - [x] N2b: `--transport http` wiring under mcp 1.x and 2.x (or a clear startup error), guard wrapped around the SDK's
-    streamable HTTP app, real-server end-to-end tests, corpus sample over HTTP.
-  - [x] N2c: README (cmd.exe usage), ARCHITECTURE diagram, SECURITY rows and limitations (shared lockout behind a
-    reverse proxy, no TLS: put one in front for remote use, no `--allowed-host` for a DNS name in front of a remote
-    bind, session ids are not credentials).
-- [x] **N3: Guard proxy mode.** `sqlite-mcp-guard proxy --policy proxy.toml -- <cmd...>`: tool allowlist, per-argument
-  rules (length, regex, SQL via the validator), destructive tools need elicitation, rate limits and audit, output caps.
-  Tests against a fake upstream server.
-  - [x] N3a: proxy policy file (`proxy_policy.py`, `proxy.example.toml`) and pure decisions (`proxy_guard.py`): tool and
-    argument allowlists, length/regex/SQL rules, destructive from policy or upstream hint, rate limits, output and
-    error caps on the wire bytes. Unit and attack tests.
-  - [x] N3b: stdio relay (raw JSON-RPC, upstream subprocess), `sqlite-mcp-guard proxy --policy F -- <cmd...>`,
-    elicitation for destructive tools (refuse if the client cannot ask), audit of every call, upstream crash handling.
-    End-to-end tests against a fake upstream: passthrough, blocked tool, blocked argument, SQL attack, destructive,
-    crash, huge result.
-  - [x] N3c: README usage (cmd.exe), ARCHITECTURE diagram, SECURITY threat rows and limitations (no column rules or
-    engine layer for SQL arguments, policy regex ReDoS is the author's, resources and prompts pass through unchanged,
-    no timeout on a forwarded call, no cap on calls in flight, calls refused until the upstream lists the tool).
-- [x] **N4: v0.3.0 release prep (no tag, no release).** Version, CHANGELOG, ARCHITECTURE diagrams, SECURITY threat model,
-  README, regenerated benchmark, `docs/pr-v0.3.0.md`.
-- [x] **Final: adversarial review** of HTTP auth, proxy and detector. Fixes with tests, morning summary, `overnight/STOP`.
-  - [x] Final-a: HTTP front door (timing, header tricks, path variants, lockout evasion, token file, Content-Length).
-  - [x] Final-b: proxy (argument smuggling, schema mismatch, tool-name confusion, an upstream lying in `tools/list`).
-  - [x] Final-c: detector (bypasses that can actually be constructed).
-  - [x] Final-d: morning summary, then `overnight/STOP`.
+Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started (`origin/main` is `f71b9c6`), so
+`overnight-2026-12-25` stacks on `overnight-2026-12-17` (`e703e61`).
 
-## Stretch (only after everything above)
-
-- [ ] Experimental LLM red-team harness (`python -m sqlite_mcp_guard.llm_redteam`), fake model client in tests, never in CI.
+- [x] **M0: Setup.** Branch `overnight-2026-12-25`, this backlog, fresh `PROGRESS.md`, "Night 3" section in
+  `ENGINEERING_LOG.md`, baseline gate.
+- [ ] **M1: Fix the open security items from the v0.3.0 final review.** Each fix has a test that fails without it, and
+  an attack test where it is a security property.
+  - [ ] M1a. Audit log redaction: token-shaped strings and anything the write-side refusal treats as a secret are
+    redacted in every audit entry (not only `propose_*`). Hash chain stays valid; `sqlite-mcp-audit verify` still
+    works on old logs.
+  - [ ] M1b. Proxy environment: minimal default environment for the upstream (`PATH`, `SYSTEMROOT`, `TEMP`,
+    `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and the like) plus an explicit `[upstream] env = [...]`
+    allowlist. Document passing an API key on purpose. Test with a secret in the parent's environment and a fake
+    upstream that echoes its environment.
+  - [ ] M1c. Proxy result scanning: the `untrusted.py` detector on forwarded results (`content_warnings`, audited)
+    and on `tools/list` descriptions (flag, or drop the tool under `redact`). Provenance marker consistent with the
+    server's. Measure false positives on benign tool output.
+  - [ ] M1d. Token on loopback: HTTP transport requires a token always; explicit `--no-auth` works only on loopback
+    and warns on stderr. Tests, README, SECURITY, CHANGELOG; recorded under "Needs Krishang" for a veto.
+- [ ] **M2: Held-out measurement of the injection detector.**
+  - [ ] Freeze the detector; write a new held-out corpus (at least 60 injections in styles the existing corpus does not
+    use, at least 100 realistic benign incident-tracker texts) before looking at any result. Measure once; record as
+    the held-out rates.
+  - [ ] Only then tune; report post-tuning numbers separately, labelled tuned-on-this-set. Held-out set in its own file
+    with a header saying why. Figures in benchmark output, README, SECURITY; say plainly what is not caught.
+- [ ] **M3: LLM red-team harness (experimental).** `python -m sqlite_mcp_guard.llm_redteam`, attacker model against
+  the real server over stdio, scored by the audit log and a DB digest. Needs `ANTHROPIC_API_KEY` (clear exit if
+  absent); fake model client in tests only; budget and turn caps; JSONL transcript; optional extra in
+  `pyproject.toml`; never in CI or default pytest.
+- [ ] **M4: Documentation and PR.** CHANGELOG (under 0.3.0 while it is unreleased), ARCHITECTURE, SECURITY (known
+  limitations), README, regenerated benchmark, `docs/pr-night3.md` with its base branch.
+- [ ] **Final: adversarial review** of tonight's changes (audit redaction, proxy environment, proxy scanning,
+  `--no-auth`, the harness). Fixes with tests, morning summary, `overnight/STOP`.
