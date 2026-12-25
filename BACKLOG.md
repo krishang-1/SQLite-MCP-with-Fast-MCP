@@ -24,12 +24,14 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
     Untuned; the causes are listed in the engineering log as input for M2's tuning step.)
   - [x] M1d. Token on loopback: HTTP transport requires a token always; explicit `--no-auth` works only on loopback
     and warns on stderr. Tests, README, SECURITY, CHANGELOG; recorded under "Needs Krishang" for a veto.
-- [ ] **M2: Held-out measurement of the injection detector.**
+- [x] **M2: Held-out measurement of the injection detector.**
   - [x] M2a. Freeze the detector; write a new held-out corpus (at least 60 injections in styles the existing corpus does not
     use, at least 100 realistic benign incident-tracker texts) before looking at any result. Measure once; record as
     the held-out rates. (Result: 7 of 79 injections, 2 of 116 benign texts.)
-  - [ ] M2b. Only then tune; report post-tuning numbers separately, labelled tuned-on-this-set. Held-out set in its own file
+  - [x] M2b. Only then tune; report post-tuning numbers separately, labelled tuned-on-this-set. Held-out set in its own file
     with a header saying why. Figures in benchmark output, README, SECURITY; say plainly what is not caught.
+    (Result: 37 of 79, tuned on this set; 2 of 116 benign. On the proxy corpus, not used for tuning: no gain, one more
+    false alarm.)
 - [ ] **M3: LLM red-team harness (experimental).** `python -m sqlite_mcp_guard.llm_redteam`, attacker model against
   the real server over stdio, scored by the audit log and a DB digest. Needs `ANTHROPIC_API_KEY` (clear exit if
   absent); fake model client in tests only; budget and turn caps; JSONL transcript; optional extra in

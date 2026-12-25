@@ -5,18 +5,20 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 ## Morning summary  (rewrite every iteration)
 
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR was not merged when
-  tonight started), 12 commits, pushed; CI on the last checked push (`43507f2`, includes M1d): pass. The M2a pushes
-  were still to be checked when iteration 6 ended (command below).
-- Tests: 1571 passed (mcp 2.3.0), 1571 passed (mcp 1.30.0); attack cases: 1111, leaked: 0; ruff, ruff format, mypy,
+  tonight started), 14 commits, pushed; CI on the last checked push (`4259923`, includes M2a): pass. The M2b pushes were
+  still to be checked when iteration 7 ended (command below).
+- Tests: 1828 passed (mcp 2.3.0), 1828 passed (mcp 1.30.0); attack cases: 1174, leaked: 0; ruff, ruff format, mypy,
   `bench --check` clean.
-- **Detector, held-out (first run, detector frozen): 8.9 % detection (7 of 79), 1.7 % false positives (2 of 116).**
-  On the corpus it was tuned on: 92.7 % (38 of 41) and 0.0 % (0 of 65). It misses nearly every style it was not
-  written for. The held-out set avoids the older styles on purpose, so ordinary copy-paste attacks would score higher.
-- Proxy scan (new corpus, first run, nothing tuned): 17 of 20 poisoned tool definitions and 23 of 26 injected results
-  flagged; false positives 5 of 40 definitions (12.5 %) and 7 of 50 results (14.0 %).
+- **Detector, held-out (first run, detector frozen): 8.9 % detection (7 of 79), 1.7 % false positives (2 of 116).** This
+  is the headline figure. After tuning with those misses in view: 46.8 % (37 of 79) and the same 2 false positives, which is
+  a tuned-on-this-set rate. There is no held-out rate for the current detector. Older tuned corpus: 92.7 % (38 of 41), 0 of 65.
+- Proxy scan (corpus never used for tuning): 17 of 20 poisoned tool definitions and 23 of 26 injected results flagged;
+  false positives 5 of 40 definitions (12.5 %) and 8 of 50 results (16.0 %). The detector tuning gained nothing here and
+  added one of those false positives.
 - Done tonight: M0 (setup), M1a (secrets withheld from the audit log), M1b (minimal environment for the proxy's
   upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions),
-  M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete. M2a (held-out corpus and its first measurement).
+  M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete. M2a (held-out corpus and its first measurement),
+  M2b (detector extended, reported separately). M2 is complete. Next: M3 (LLM red-team harness).
 - Needs Krishang:
   1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
      review both together.
@@ -31,7 +33,8 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   5. M1c changes what a proxied result looks like: the proxy's marker is now the first content block and the upstream's
      text the second. Models read both; a program that parses `content[0]` has to be changed.
   6. M1c's false positives are high enough that `suspicious_content` defaults to `"warn"`. Under `"redact"` a tool whose
-     description says "never ... without asking the user" is hidden. Decide after M2 whether to tune that.
+     description says "never ... without asking the user" is hidden. M2 did not tune that: the proxy corpus is the only
+     one left that the detector was not fitted to. Tuning on it is your call.
   7. A Git Bash `sleep.exe` (PID 25716, started 11:02:50, before iteration 4) was using a full CPU core during the runs.
      Iteration 4 did not start it and left it alone; end it in Task Manager if it is still there.
   8. M1d changes behaviour you may want to veto: `--transport http` without a token now refuses to start, on loopback
@@ -40,6 +43,9 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   9. The v0.3.0 PR text (`docs/pr-v0.3.0.md`) quotes 92.7 % detection and says it is a tuned-corpus rate. The held-out
      figure is 8.9 %. Consider adding it to that PR before merging; I left the file alone because it belongs to the
      other branch.
+  10. M2b: the phrases in other languages (`foreign_phrases.py`) were not checked by native speakers. If you read any of
+     them, look for ordinary sentences they would flag. A real rate for the current detector needs a new corpus, best
+     written by someone who has not seen the patterns.
 - How to review (cmd.exe):
 
 ```bat
@@ -49,7 +55,7 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py tests\test_untrusted_tuned.py
 .venv\Scripts\python -m pytest -q tests\test_http_e2e.py
 .venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets or poisoned or flagged"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
@@ -143,3 +149,15 @@ detector change as "Tuned on this set". Cross-checked with a direct scan and a m
 Mutation check: 14 mutants on temp copies, all caught (`overnight/mut-m2a.txt`). Gate green under both SDKs in 196 s with
 the new `overnight/gate_queue.py` (usage: `.venv/Scripts/python.exe overnight/gate_queue.py`). Odd: only 0.5 to 0.7 GB
 of memory was free, so the gate stayed at four parallel processes. Next: M2b (tune, and report it separately).
+
+### Iteration 7: M2b detector tuning (2026-12-25, about 12:21 to 12:45 IST)
+
+CI for the M2a push passed. Detector extended, additions only: new `disguises.py` (percent, HTML-entity, backslash, hex,
+ROT13, reversed) and `foreign_phrases.py` (core phrases in 15 more languages), two new reasons and more forms of address
+in `untrusted.py`. Held-out set: 37 of 79 and 2 of 116, labelled "Tuned on this set"; proxy corpus: no gain, one more false
+positive, added to the measured list in `test_proxy_scan.py`. `bench.detector_digest` covers all three modules. Tests: new
+`tests/test_untrusted_tuned.py` (63 attack cases, none quoting a held-out sample). Docs: README, SECURITY, ARCHITECTURE,
+CHANGELOG, regenerated benchmark. Compared with the frozen detector over 24,795 texts: no reason lost. Mutation check: 26
+mutants on temp copies, all caught (`overnight/mut-m2b.txt`). Gate green in 194 s; `test_heldout_corpus.py` was edited while
+it ran and was re-run under mcp 2.x (20 passed). Odd: a first version of one pattern took 64 s on a cell of dashes; fixed
+before any commit and pinned by tests. Next: M3.
