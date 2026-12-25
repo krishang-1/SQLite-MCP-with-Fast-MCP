@@ -149,6 +149,15 @@ Everything after `--` is the upstream's command line, run without a shell. On Wi
 }
 ```
 
+The upstream does **not** inherit the proxy's environment, so a secret set for the proxy (or for anything else the client starts it with) stays out of the upstream. It gets only what a process needs to start (`PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, the `PROGRAMFILES` folders, `HOME`, `USER`, `SHELL`, `TMPDIR`, locale and time zone; the full list is `BASE_VARIABLES` in `proxy_env.py`) plus the names the policy lists under `[upstream] env`. For the example above, `proxy.toml` needs:
+
+```toml
+[upstream]
+env = ["SQLITE_MCP_DB_PATH", "SQLITE_MCP_AUDIT_PATH"]
+```
+
+To give an upstream an API key, set it in the client's `env` block and name it in `[upstream] env` (`env = ["GITHUB_TOKEN"]`); the policy holds names, never values. A listed name the proxy does not have is reported on stderr at startup, by name. On Windows names are matched without case, as Windows does.
+
 Copy [`proxy.example.toml`](proxy.example.toml) to `proxy.toml` and name the upstream's tools in it. The policy is an allowlist:
 
 | Setting | Meaning |
@@ -160,6 +169,7 @@ Copy [`proxy.example.toml`](proxy.example.toml) to `proxy.toml` and name the ups
 | `sql_tables` | The string must be one read-only `SELECT` over these tables, checked by this project's SQL validator |
 | `required` | Refuse the call when the argument is missing |
 | `destructive = true` | Ask the user before every call (see below). The upstream's own `destructiveHint: true` has the same effect; a policy cannot switch it off |
+| `[upstream] env` | Names of variables passed from the proxy's environment to the upstream (see below). Default none |
 | `[proxy] destructive` | `"elicit"` (default): ask the user through the client; `"refuse"`: never forward destructive calls |
 | `[proxy] max_output_bytes` | What one tool result may take on the wire, envelope included. Default 8192 |
 | `[proxy] max_error_chars` | Upstream error messages are clipped to this (default 500), and their `data` is dropped |
@@ -293,7 +303,7 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 942 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 964 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
 
 ## License
 

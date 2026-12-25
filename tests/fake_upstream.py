@@ -12,6 +12,8 @@ prove that a refused call never reached it. The ``echo`` tool misbehaves on requ
     changed        announce that the tool list changed
     surrogate      return text holding a lone surrogate (valid JSON, not encodable as UTF-8)
     nan            return a result holding NaN (not valid JSON; Python's json writes it anyway)
+    env:A,B        return the values of environment variables A and B (null when unset)
+    envnames       return the sorted names of every environment variable it has
     anything else  return the arguments received, as JSON text
 """
 
@@ -69,6 +71,10 @@ def call(request_id: object, params: dict) -> None:
                 "result": {"content": content, "structuredContent": {"v": float("nan")}},
             }
         )
+    elif text.startswith("env:"):
+        result(request_id, json.dumps({name: os.environ.get(name) for name in text[4:].split(",")}))
+    elif text == "envnames":
+        result(request_id, json.dumps(sorted(os.environ)))
     elif text == "changed":
         send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         result(request_id, "changed")

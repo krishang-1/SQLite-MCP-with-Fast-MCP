@@ -13,6 +13,9 @@ What the relay inspects:
 * ``tools/call`` responses are capped on the bytes actually written (``ProxyGuard.cap_response``);
 * every ``tools/call``, forwarded or refused, gets one audit entry.
 
+The upstream is started with a minimal environment plus the policy's ``[upstream] env`` names,
+not the proxy's own (``proxy_env``).
+
 Responses are matched to requests by id in both directions. A response nobody asked for is
 dropped, so an upstream cannot answer a call the proxy refused, and a client cannot answer a
 request the upstream never sent. Resources, prompts and everything else pass through unchanged.
@@ -40,6 +43,7 @@ from typing import IO, Any
 
 from sqlite_mcp_guard.audit import AuditLogger, Status, loggable
 from sqlite_mcp_guard.errors import GuardrailViolation, Layer
+from sqlite_mcp_guard.proxy_env import build_upstream_environment
 from sqlite_mcp_guard.proxy_guard import ProxyGuard, wire_bytes
 from sqlite_mcp_guard.proxy_policy import ProxyPolicyError, load_proxy_policy
 
@@ -602,13 +606,27 @@ def main(argv: list[str]) -> None:
     audit = AuditLogger(audit_path)
     try:
         audit.check_writable()
+        # The upstream gets a minimal environment plus what the policy names, not ours: our
+        # environment may hold secrets meant for other programs (see proxy_env).
+        environment = build_upstream_environment(os.environ, policy.upstream.env)
+        if environment.missing:
+            log.warning(
+                "[upstream] env names variables the proxy does not have: %s", ", ".join(environment.missing)
+            )
         # stderr is inherited: the upstream's logs go where ours go. Its stdout is ours to read,
         # buffered, because readline on an unbuffered pipe makes one system call per byte.
-        upstream = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # noqa: S603
+        upstream = subprocess.Popen(  # noqa: S603
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment.variables
+        )
     except OSError as exc:
         log.error("refusing to start: %s", exc)
         raise SystemExit(1) from None
-    log.info("guard proxy in front of %s (audit: %s)", command[0], audit_path)
+    log.info(
+        "guard proxy in front of %s (audit: %s; upstream environment: %d variables)",
+        command[0],
+        audit_path,
+        len(environment.variables),
+    )
     relay = Relay(
         ProxyGuard(policy), audit, upstream, client_in=sys.stdin.buffer, client_out=sys.stdout.buffer
     )

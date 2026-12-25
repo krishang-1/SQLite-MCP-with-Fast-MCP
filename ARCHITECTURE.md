@@ -120,6 +120,7 @@ sequenceDiagram
 | `http_transport.py` | Builds the SDK's HTTP app behind the guard and runs it with uvicorn |
 | `proxy_policy.py` | Proxy policy file: tool and argument allowlist, argument rules, destructive tools, caps, rate limits |
 | `proxy_guard.py` | The proxy's decisions, without I/O: filtering `tools/list`, checking a `tools/call`, capping a result on its wire bytes |
+| `proxy_env.py` | The upstream's environment: the minimal base set plus the policy's `[upstream] env` names |
 | `proxy_relay.py` | The proxy's stdio relay and command line: upstream process, id matching both ways, elicitation, audit |
 | `policy.py`, `config.py` | Policy file and environment variables |
 | `catalog.py` | Schema of the visible tables, with hidden columns removed |
@@ -155,6 +156,7 @@ sequenceDiagram
 | Proxy refusals are tool results with `isError`, not JSON-RPC errors | Clients tend to hide protocol errors from the model; this server's own refusals look the same way. Upstream failures stay JSON-RPC errors. |
 | A proxy policy can add caution but not remove it | An upstream's `destructiveHint: true` makes a tool destructive whatever the policy says. Arguments are an allowlist too, because an upstream may accept parameters the policy author never looked at. |
 | Audit entries are redacted in the logger, before hashing | One place covers the server, the HTTP front door and the proxy, and every field of an entry, so a new call site cannot forget it. Hashing after redaction keeps the chain valid over what is actually written. |
+| The upstream's environment is an allowlist of names | Inheriting everything and stripping secret-looking names would miss any secret with an ordinary name. A name list in the policy is explicit, reviewable and holds no values. |
 | Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).

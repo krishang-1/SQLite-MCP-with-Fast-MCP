@@ -23,6 +23,8 @@ from sqlite_mcp_guard.audit import AuditLogger
 
 FAKE = Path(__file__).resolve().parent / "fake_upstream.py"
 TIMEOUT = 20.0
+PARENT_SECRET_NAME = "GUARD_PARENT_SECRET"
+PARENT_SECRET_VALUE = "sk-parent-only-do-not-forward-0001"
 
 POLICY = """
 [proxy]
@@ -30,6 +32,9 @@ max_output_bytes = 8192
 max_error_chars = 200
 destructive = "{destructive}"
 elicitation_timeout_s = {timeout}
+
+[upstream]
+env = ["FAKE_UPSTREAM_LOG", "GUARD_PASSED_ON_PURPOSE"]
 
 [tools.echo.args.text]
 max_length = 200
@@ -69,6 +74,9 @@ class Proxy:
             "SQLITE_MCP_AUDIT_PATH": str(self.audit_path),
             "FAKE_UPSTREAM_LOG": str(self.upstream_log),
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),  # a mutation copy tests its own source
+            # The proxy has a secret the upstream must not see, and one the policy passes on purpose.
+            PARENT_SECRET_NAME: PARENT_SECRET_VALUE,
+            "GUARD_PASSED_ON_PURPOSE": "passed-on-purpose",
         }
         command = [sys.executable, "-m", "sqlite_mcp_guard", "proxy", "--policy", str(policy)]
         self.process = subprocess.Popen(
@@ -164,6 +172,8 @@ def shared_proxy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Proxy]:
     """One proxy for the refusal tests, which leave no state behind (starting one costs seconds)."""
     p = Proxy(tmp_path_factory.mktemp("shared"))
     p.handshake()
+    # The "never forwarded" checks read the upstream's log; without it they would pass vacuously.
+    assert p.upstream_log.exists(), "the upstream did not get FAKE_UPSTREAM_LOG"
     yield p
     p.close()
 
@@ -596,6 +606,38 @@ def test_upstream_response_that_is_not_json_is_answered_with_an_error(proxy: Pro
     assert proxy.request("ping")["result"] == {}
 
 
+# ---------------------------------------------------------------------- upstream environment
+
+
+def _echo_json(proxy: Proxy, text: str) -> Any:
+    response = proxy.call("echo", {"text": text})
+    assert response["result"].get("isError") is not True, response
+    return json.loads(response["result"]["content"][0]["text"])
+
+
+@pytest.mark.attack("proxy upstream environment")
+def test_upstream_does_not_see_the_proxys_secrets(shared_proxy: Proxy) -> None:
+    # The proxy forwards these calls, so the plain fixture: `shared` fails on any forwarded call.
+    seen = _echo_json(shared_proxy, f"env:{PARENT_SECRET_NAME},GUARD_PASSED_ON_PURPOSE,FAKE_UPSTREAM_LOG")
+    assert seen[PARENT_SECRET_NAME] is None
+    # What the policy names under [upstream] env does arrive.
+    assert seen["GUARD_PASSED_ON_PURPOSE"] == "passed-on-purpose"
+    assert seen["FAKE_UPSTREAM_LOG"] == str(shared_proxy.upstream_log)
+
+
+@pytest.mark.attack("proxy upstream environment")
+def test_upstream_environment_is_the_base_set_plus_the_policy(shared_proxy: Proxy) -> None:
+    from sqlite_mcp_guard.proxy_env import BASE_VARIABLES
+
+    def fold(name: str) -> str:  # Windows compares variable names without case
+        return name.upper() if sys.platform == "win32" else name
+
+    names = {fold(n) for n in _echo_json(shared_proxy, "envnames")}
+    allowed = {fold(n) for n in (*BASE_VARIABLES, "FAKE_UPSTREAM_LOG", "GUARD_PASSED_ON_PURPOSE")}
+    assert names <= allowed, sorted(names - allowed)
+    assert fold("PATH") in names
+
+
 # ---------------------------------------------------------------------- startup
 
 
@@ -633,6 +675,9 @@ def test_startup_refusals(tmp_path: Path, policy: str, extra: list[str], code: i
 
 
 REAL_POLICY = """
+[upstream]
+env = ["SQLITE_MCP_DB_PATH", "SQLITE_MCP_AUDIT_PATH", "PYTHONPATH"]
+
 [tools.list_tables]
 [tools.query_readonly.args.sql]
 sql_tables = ["services"]

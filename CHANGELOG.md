@@ -128,6 +128,13 @@ shape that must stay unflagged.
   token after Unicode normalisation (full-width letters) are withheld whole. Redaction happens before the 500-character
   clip, so a token cut by the clip cannot leave most of itself behind. The chain stays valid and older logs still
   verify; their entries are not rewritten.
+- **The proxy no longer hands its environment to the upstream.** The upstream inherited every variable the proxy had,
+  secrets meant for other programs included. It now gets a minimal set a process needs to start on Windows and POSIX
+  (`PATH`, `SYSTEMROOT`, `TEMP`, `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and the like, `proxy_env.py`) plus
+  the names listed in the new `[upstream] env` policy setting. Names must be plain identifiers (no wildcards, no
+  duplicates ignoring case, at most 64), are matched without case on Windows and exactly elsewhere, and a listed name
+  the proxy does not have is reported on stderr. **Upgrade note:** an upstream that relied on inherited variables
+  (this server's `SQLITE_MCP_DB_PATH`, an API key) needs them listed under `[upstream] env`.
 
 ### Documentation
 

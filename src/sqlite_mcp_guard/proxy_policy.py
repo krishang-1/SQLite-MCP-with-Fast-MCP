@@ -97,12 +97,44 @@ class ProxySettings(_Model):
     elicitation_timeout_s: float = Field(default=300.0, gt=0, le=3600, allow_inf_nan=False)
 
 
+# A plain variable name. Anything else (``=`` in particular, which Windows uses for its hidden
+# per-drive variables, or a wildcard) is refused rather than guessed at.
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+MAX_ENV_NAMES = 64
+
+
+class UpstreamSettings(_Model):
+    """How the upstream is started.
+
+    env  names of variables passed from the proxy's environment to the upstream, on top of the
+         minimal set a process needs to start (``proxy_env.BASE_VARIABLES``). Names only: a
+         value never lives in the policy file. Everything else in the proxy's environment,
+         secrets included, stays out of the upstream's.
+    """
+
+    env: list[str] = Field(default_factory=list, max_length=MAX_ENV_NAMES)
+
+    @field_validator("env")
+    @classmethod
+    def _plain_names(cls, value: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for name in value:
+            if not _ENV_NAME.fullmatch(name):
+                raise ValueError(f"not a plain environment variable name: {name!r}")
+            # Upper-cased: on Windows "Api_Key" and "API_KEY" are one variable.
+            if name.upper() in seen:
+                raise ValueError(f"listed twice: {name}")
+            seen.add(name.upper())
+        return value
+
+
 def _default_rate_limits() -> dict[str, RateLimit]:
     return {DEFAULT_TOOL: RateLimit(per_minute=60, burst=30)}
 
 
 class ProxyPolicy(_Model):
     proxy: ProxySettings = Field(default_factory=ProxySettings)
+    upstream: UpstreamSettings = Field(default_factory=UpstreamSettings)
     tools: dict[str, ToolRule] = Field(min_length=1)
     rate_limits: dict[str, RateLimit] = Field(default_factory=_default_rate_limits)
 

@@ -828,3 +828,41 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   the last test edit) and 1268 + 2 timing failures of 1270 (mcp 1.30.0: the two detector bounds). The changed test
   file and the four load-sensitive files (`test_audit_redaction`, `test_untrusted*`, `test_proxy_e2e`; 274 tests)
   were then re-run under both SDKs every few minutes; the second attempt (10:39) passed in both. Attack cases: 942.
+
+### M1b: the upstream no longer inherits the proxy's environment
+
+- **Finding (from the v0.3.0 review):** `subprocess.Popen(command, ...)` without `env` gave the upstream every
+  variable the proxy had. An MCP client starts the proxy with its own `env` block, and the parent environment can hold
+  secrets for other programs (API keys, cloud credentials, a database password). Any allowlisted upstream could read
+  them. Before the fix, `test_upstream_does_not_see_the_proxys_secrets` failed (the `env_inherited` mutant).
+- **Shape:** new `proxy_env.py`, no I/O: `build_upstream_environment(parent, allowed, windows=...)` selects the base
+  set (`BASE_VARIABLES`: what a process needs to start and find its per-user folders on Windows and POSIX) plus the
+  policy's names. New policy section `[upstream] env = [...]` (`UpstreamSettings`). `proxy_relay.main` passes the
+  result as `env=` and logs, by name only, listed variables the proxy does not have.
+- **Decisions:**
+  - *Allowlist of names, no deny-list.* Inheriting everything and stripping secret-looking names would miss any secret
+    with an ordinary name (`DATABASE_URL` with a password in it). A test checks that no base name matches the audit
+    redaction's credential-name rule.
+  - *Names only, no values in the policy.* A value there would put a secret in a file that is meant to be reviewed and
+    shared. To give an upstream an API key, the operator sets it in the client's `env` and names it in the policy.
+  - *No wildcard and no "inherit everything" switch.* `AWS_*` would pass whatever a later tool adds under that prefix.
+    Both are refused by the policy loader (`extra="forbid"` covers the switch), pinned by attack tests.
+  - *Case.* Windows names are case-insensitive, so they are compared upper-cased there and exactly on POSIX, where
+    `path` and `PATH` are two variables: a base name does not let a lower-case twin through. Duplicates in the policy
+    are refused ignoring case on every platform, because the same policy file may be used on both.
+  - *Not in the base set:* `PYTHONPATH`, `VIRTUAL_ENV`, `NODE_OPTIONS`, `SQLITE_MCP_*`. They change what code the
+    upstream runs or which data it opens, so the policy names them when wanted. `NODE_OPTIONS=--require ...` in the
+    proxy's environment would otherwise run code inside every Node upstream.
+- **Behaviour change in tests (on purpose, not loosened):** the fake upstream and the real-server test no longer get
+  `FAKE_UPSTREAM_LOG`, `SQLITE_MCP_DB_PATH`, `SQLITE_MCP_AUDIT_PATH` and `PYTHONPATH` by inheritance; their policies
+  now list them. Found while doing it: the shared fixture's "never forwarded" check returns an empty list when the
+  upstream's log file does not exist, so without `FAKE_UPSTREAM_LOG` every such test would have passed vacuously. The
+  shared fixture now asserts the log exists after the handshake.
+- **Fake upstream:** two new modes, `env:A,B` (values of the named variables) and `envnames` (every name it has); the
+  end-to-end test checks that the set of names is a subset of the base set plus the policy's.
+- **Mutation check on temp copies (2 in parallel, `overnight/mut-m1b.txt`):** 11 mutants (environment inherited,
+  policy names ignored, no case folding on Windows, folding on POSIX, missing names not reported, no name pattern,
+  `match` for `fullmatch`, no duplicate check, duplicates compared with case, no cap on the number of names, no cap on
+  name length). All caught; the unmutated copy passes and imports from the copy.
+- **Left for the final review:** the upstream still runs under the same account and can read the client's config
+  file, where the proxy's `env` block (and so its secrets) may be stored in clear. Documented in SECURITY.

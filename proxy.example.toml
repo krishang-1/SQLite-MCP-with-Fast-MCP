@@ -10,6 +10,13 @@ max_error_chars = 500        # upstream error messages are clipped, and their da
 destructive = "elicit"       # "elicit": ask the user through the client; "refuse": never forward
 elicitation_timeout_s = 300.0
 
+# The upstream does not inherit the proxy's environment. It gets the few variables a process
+# needs to start (PATH, SYSTEMROOT, TEMP, HOME/USERPROFILE, APPDATA, ...) plus the names listed
+# here, taken from the proxy's own environment. Names only: put the values in the client's
+# config. To give the upstream an API key, name it here on purpose.
+[upstream]
+env = []                     # for example ["GITHUB_TOKEN"]
+
 # A read tool whose argument is SQL: it must be one read-only SELECT over these tables.
 [tools.run_query]
 [tools.run_query.args.sql]
