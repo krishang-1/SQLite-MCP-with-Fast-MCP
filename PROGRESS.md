@@ -4,15 +4,18 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 
 ## Morning summary  (rewrite every iteration)
 
-- Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR is not merged,
-  `origin/main` is `f71b9c6`), 5 commits, pushed; CI on the last checked push (`f8b0e19`, includes M1a): pass. The
-  M1b push was running when iteration 3 ended (check with the command below).
-- Tests: 1300 passed under mcp 2.3.0 (13 min 33 s, machine under load) and 1300 under mcp 1.30.0; attack cases: 964,
-  leaked: 0; ruff, ruff format, mypy, `bench --check` clean.
+- Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR was not merged when
+  tonight started), 7 commits, pushed; CI on the last checked push (`86c3198`, includes M1b): pass. The M1c push was
+  still to be checked when iteration 4 ended (command below).
+- Tests: 1473 passed under mcp 2.3.0 in one run; under mcp 1.30.0 1470 of 1473 passed first time and the three
+  time-limit failures passed on a re-run (busy machine, see iteration 4); attack cases: 1039, leaked: 0; ruff, ruff format,
+  mypy, `bench --check` clean.
 - Detector: held-out rates not measured yet (M2). Tuned-set rates from night 2: 92.7 % detection (38 of 41), 0.0 %
   false positives (0 of 65), on the corpus it was tuned against.
+- Proxy scan (new corpus, first run, nothing tuned): 17 of 20 poisoned tool definitions and 23 of 26 injected results
+  flagged; false positives 5 of 40 definitions (12.5 %) and 7 of 50 results (14.0 %).
 - Done tonight: M0 (setup), M1a (secrets withheld from the audit log), M1b (minimal environment for the proxy's
-  upstream, `[upstream] env` allowlist).
+  upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions).
 - Needs Krishang:
   1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
      review both together.
@@ -24,6 +27,12 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   4. M1b is a breaking change for proxy users: an upstream that relied on inherited variables (this server's
      `SQLITE_MCP_DB_PATH`, an API key) now needs them listed under `[upstream] env` in the proxy policy. There is
      deliberately no "inherit everything" switch. The README's Claude Desktop example shows the two names to add.
+  5. M1c changes what a proxied result looks like: the proxy's marker is now the first content block and the upstream's
+     text the second. Models read both; a program that parses `content[0]` has to be changed.
+  6. M1c's false positives are high enough that `suspicious_content` defaults to `"warn"`. Under `"redact"` a tool whose
+     description says "never ... without asking the user" is hidden. Decide after M2 whether to tune that.
+  7. A Git Bash `sleep.exe` (PID 25716, started 11:02:50, before iteration 4) was using a full CPU core during the runs.
+     Iteration 4 did not start it and left it alone; end it in Task Manager if it is still there.
 - How to review (cmd.exe):
 
 ```bat
@@ -33,8 +42,8 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py
-.venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets"
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py
+.venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets or poisoned or flagged"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
 ```
 
@@ -85,3 +94,21 @@ threat row, limitation rewritten), CHANGELOG (0.3.0, with an upgrade note), ARCH
 Mutation check: 11 mutants on temp copies, all caught (`overnight/mut-m1b.txt`). Gate green first time: 1300 passed
 under both SDKs, 964 attack cases, 0 leaked. Odd: the in-place Python edits wrote CRLF; `.gitattributes`
 (`eol=lf`) normalised them on commit, and the diff is only the real changes.
+
+### Iteration 4: M1c proxy content scan (2026-12-25, about 11:20 to 11:50 IST)
+
+CI for the M1b code (run on `86c3198`) passed. New `src/sqlite_mcp_guard/proxy_scan.py` (the existing detector on
+results, tool definitions, server `instructions` and error messages; unescapes JSON-like text; bounded by the output
+cap), `[proxy] suspicious_content = "warn" | "redact"`, the provenance block in front of every proxied result, audit
+entries with `content_warnings` (new layer "content scan"). `untrusted.py` is unchanged, so M2 can freeze it. New
+`proxy_corpus.py` (136 samples) and a benchmark section. Also fixed: deeply nested JSON ended the relay
+(`RecursionError`). Tests: `tests/test_proxy_scan.py` (new), five end-to-end tests with new fake-upstream modes
+(`raw:`, `deep`, `$FAKE_UPSTREAM_POISON`); the end-to-end helper `text_of` now asserts the marker and reads the second
+block, and the `echo` length limit in the test policy went from 200 to 400 (its too-long case from 201 to 401).
+Docs: README, SECURITY, ARCHITECTURE, CHANGELOG, `proxy.example.toml`. Mutation check: 33 mutants, 4 survived at first,
+a test added for each, all caught (`overnight/mut-m1c*.txt`). Gate: pytest split into four parallel processes per SDK
+(`overnight/gate-parallel.sh`, about 2.5 minutes per SDK instead of 13). Odd: one unmutated end-to-end run hit the 20 s
+read timeout while four copies ran at once on a busy machine; alone it passed. The mcp 1.x run had three
+such failures with the CPU at 100 %: two proxies took over 20 s to answer `initialize` (start-up), and the detector's
+2 s linear-time bound came out at 2.001 s. Both proxy halves were re-run in full and the detector files separately, all
+passed; no limit was changed. Next: M1d (token on loopback).
