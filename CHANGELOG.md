@@ -117,6 +117,18 @@ The benchmark corpus was left as it was, so its rates (38 of 41, 0 of 65) still 
 detector was tuned. The new cases are tests (`tests/test_untrusted_review.py`), each with ordinary text of the same
 shape that must stay unflagged.
 
+### Open items from the review, fixed
+
+- **Secrets are withheld from the audit log.** A refused `propose_*` call was audited with its arguments in clear,
+  so an approval token pasted into a note was written to `audit.jsonl`. Every entry is now redacted before it is
+  hashed (`redaction.py`), in every field (arguments and their names, reasons, extras, the tool name): runs of 32 or
+  more URL-safe base64 characters with mixed case (a superset of what the write side refuses as a token), the values
+  of arguments named like a credential (`password`, `api_key`, `accessToken`, ...; also for the proxy's upstream
+  arguments and calls to unknown tools), and the HTTP transport's token, whatever its shape. Values that only show a
+  token after Unicode normalisation (full-width letters) are withheld whole. Redaction happens before the 500-character
+  clip, so a token cut by the clip cannot leave most of itself behind. The chain stays valid and older logs still
+  verify; their entries are not rewritten.
+
 ### Documentation
 
 - README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it

@@ -35,6 +35,7 @@ from sqlite_mcp_guard import audit_chain
 from sqlite_mcp_guard.errors import GuardrailViolation, Layer, ToolExecutionError
 from sqlite_mcp_guard.filelock import exclusive_lock
 from sqlite_mcp_guard.ratelimit import RateLimiter
+from sqlite_mcp_guard.redaction import redact_arguments, redact_text, redact_value
 
 log = logging.getLogger("sqlite_mcp_guard")  # configured to stderr in server.main()
 
@@ -94,14 +95,15 @@ class AuditLogger:
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "session_id": self.session_id,
             "request_id": uuid.uuid4().hex[:12],
-            "tool": tool,
+            "tool": redact_text(tool),
             "status": status,
-            "reason": _clip(reason, MAX_REASON_CHARS) if reason is not None else None,
+            "reason": _clip(redact_text(reason), MAX_REASON_CHARS) if reason is not None else None,
             "layer": layer,
             "row_count": row_count,
             "latency_ms": round(latency_ms, 3),
-            "args": args or {},
-            **(extra or {}),
+            # Secrets are withheld before hashing, so the chain covers exactly what is written.
+            "args": redact_arguments(args or {}),
+            **redact_value(extra or {}),
         }
         with self._lock, exclusive_lock(audit_chain.lock_path(self.path)):
             last, prefix = self._chain_tail()
@@ -208,16 +210,18 @@ def loggable(value: object) -> object:
     """Bound one argument so that logging it can neither fail nor bloat the log.
 
     Arguments are attacker-controlled. If one could make the audit write raise (a huge
-    integer, a self-nested list), the call would leave no trace.
+    integer, a self-nested list), the call would leave no trace. Secrets are redacted before
+    clipping: a token cut in half by the clip would no longer look like one, yet still leak
+    most of its characters.
     """
     if value is None or isinstance(value, bool | float):
         return value
     if isinstance(value, int):
         return value if value.bit_length() <= 64 else f"<int, {value.bit_length()} bits>"
     if isinstance(value, str):
-        return _clip(value, MAX_ARG_CHARS)
+        return _clip(redact_text(value), MAX_ARG_CHARS)
     try:
-        return _clip(repr(value), MAX_ARG_CHARS)
+        return _clip(redact_text(repr(value)), MAX_ARG_CHARS)
     except Exception:  # repr() of hostile input: recursion, oversized ints
         return f"<unprintable {type(value).__name__}>"
 

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from sqlite_mcp_guard import redaction
 from sqlite_mcp_guard.audit import AuditLogger
 from sqlite_mcp_guard.config import Settings
 from sqlite_mcp_guard.policy import Limits, Policy
@@ -43,6 +44,14 @@ def settings(db_path: Path, tmp_path: Path) -> Settings:
         audit_path=tmp_path / "audit.jsonl",
         policy=Policy(limits=Limits(query_timeout_s=0.5), rate_limits={}),
     )
+
+
+@pytest.fixture(autouse=True)
+def _forget_registered_secrets():
+    """The audit redaction's secret registry is process-wide; one test's HTTP token must not
+    redact another test's log."""
+    yield
+    redaction.forget_secrets()
 
 
 @pytest.fixture

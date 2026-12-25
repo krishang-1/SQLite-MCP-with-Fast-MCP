@@ -126,6 +126,7 @@ sequenceDiagram
 | `ratelimit.py` | Token bucket per tool |
 | `untrusted.py` | The marker that labels database values as untrusted data, and the detector behind `content_warnings` |
 | `audit.py`, `audit_chain.py`, `filelock.py` | Audit log, hash chain, locking between processes |
+| `redaction.py` | Secrets withheld from audit entries before they are hashed |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
 | `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |
 | `injection_corpus.py` | Injection and benign texts for the detector's detection and false-positive rates in the benchmark |
@@ -153,6 +154,7 @@ sequenceDiagram
 | A proxied call is refused until the upstream has listed the tool | Otherwise a model could call a tool before any `tools/list`, while its `destructiveHint` is still unknown. |
 | Proxy refusals are tool results with `isError`, not JSON-RPC errors | Clients tend to hide protocol errors from the model; this server's own refusals look the same way. Upstream failures stay JSON-RPC errors. |
 | A proxy policy can add caution but not remove it | An upstream's `destructiveHint: true` makes a tool destructive whatever the policy says. Arguments are an allowlist too, because an upstream may accept parameters the policy author never looked at. |
+| Audit entries are redacted in the logger, before hashing | One place covers the server, the HTTP front door and the proxy, and every field of an entry, so a new call site cannot forget it. Hashing after redaction keeps the chain valid over what is actually written. |
 | Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).

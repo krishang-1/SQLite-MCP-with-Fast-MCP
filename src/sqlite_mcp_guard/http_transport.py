@@ -24,6 +24,7 @@ from sqlite_mcp_guard.http_guard import (
     default_hosts,
     is_loopback,
 )
+from sqlite_mcp_guard.redaction import register_secret
 from sqlite_mcp_guard.sdk import Server, streamable_http_app
 from sqlite_mcp_guard.tools import GuardedTools
 
@@ -51,6 +52,9 @@ def build_app(
     token: str | None,
     limiter: FailureLimiter | None = None,
 ) -> ASGIApp:
+    if token is not None:
+        # The token may be any printable ASCII, so the token-shape rule alone could miss it.
+        register_secret(token)
     hosts = allowed_hosts(host, port)
     origins = frozenset(f"http://{h}" for h in hosts)
     inner = streamable_http_app(server, hosts=sorted(hosts), origins=sorted(origins))

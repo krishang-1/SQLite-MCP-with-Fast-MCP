@@ -36,6 +36,7 @@ from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import shape_result, validate_select
 from sqlite_mcp_guard.policy import Policy, PolicyError
 from sqlite_mcp_guard.ratelimit import DEFAULT_TOOL, RateLimiter
+from sqlite_mcp_guard.redaction import redact_arguments
 from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE, TOOL_DESCRIPTION_LINE
 
 # Shows a message to the user through the MCP client and returns True only if they approved.
@@ -141,7 +142,11 @@ def _redact_rejected(kwargs: dict[str, Any]) -> dict[str, Any]:
     if "approval_token" in arguments:  # could be a real token sent to the wrong tool
         arguments.update(_redact_token(arguments))
         del arguments["approval_token"]
-    return {"requested_tool": loggable(kwargs["requested_tool"]), "arguments": loggable(arguments)}
+    # Logged as one string, so secret-named arguments are withheld while the names are still keys.
+    return {
+        "requested_tool": loggable(kwargs["requested_tool"]),
+        "arguments": loggable(redact_arguments(arguments)),
+    }
 
 
 class GuardedTools:

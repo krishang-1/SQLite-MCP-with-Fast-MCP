@@ -778,3 +778,53 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   time as the baseline gate, so wall times tonight are not comparable with night 2's (3 min per pytest run then).
   Timing-bound tests (the detector's linear-time tests, the proxy's elicitation timeout) are the ones to watch if
   anything flakes: re-run before suspecting the code, and never widen a bound to make a loaded machine pass.
+
+### M1a: secrets withheld from the audit log
+
+- **Finding (from the v0.3.0 review):** a refused `propose_*` call was audited with its arguments in clear, so an
+  approval token pasted into a note sat in `audit.jsonl`. The same was true of a token in a status reason, a
+  password sent to an unknown tool (`rejected_call`), arguments forwarded by the proxy, and any exception text in an
+  `error` reason. Before the fix, `test_token_pasted_into_a_refused_note_is_not_logged` failed on the committed code.
+- **Shape:** new `redaction.py`, applied inside `AuditLogger.record` to every field (tool, reason, args and their
+  names, extras) before the entry is hashed, so the server, the HTTP refusal sink and the proxy are all covered by
+  one call site and the chain is computed over what is written. Three rules:
+  - token-shaped runs anywhere: 32 or more `[A-Za-z0-9_-]` with both cases. A superset of the write side's
+    approval-token shape (exactly 32), and it catches most API keys; hex digests are one case and pass;
+  - values of credential-named arguments (`password`, `api_key`, `accessToken`, `DB_PASSWORD`, `access-token`, ...),
+    camelCase split and `-` folded first. `max_tokens` keeps its value ("tokens" is not listed), and so does the
+    server's own `token_fp`, exempted by name;
+  - exact configured secrets: `build_app` registers the HTTP token, which may be any printable ASCII including spaces
+    and so need not look like a token. The registry is process-wide (the token belongs to the process); a conftest
+    fixture clears it after each test.
+- **Decisions:**
+  - *Redact before clipping.* `loggable` clips arguments to 500 characters. Clipping first would leave the first
+    20-odd characters of a token that straddles the clip, no longer token-shaped. `loggable` now redacts first (for
+    strings and for the `repr` of other values), and `record` redacts again (idempotent: placeholders contain spaces).
+  - *NFKC.* The write side reads full-width letters as a token after NFKC. Offsets do not survive normalisation, so a
+    non-ASCII value that shows a token only after NFKC is replaced whole.
+  - *No fingerprint in the placeholder.* A 12-hex fingerprint would let an operator match a pasted token to its
+    propose entry, but for a low-entropy secret (a password that happens to be 32 characters of one word list) it is
+    an offline guessing oracle. The placeholder names the rule only.
+  - *Old logs are not rewritten.* Rewriting would break the chain. They still verify (test builds a pre-change entry
+    with a clear token, appends a redacted one, `sqlite-mcp-audit verify` exits 0). SECURITY says how to purge.
+  - `_redact_rejected` logs the unknown tool's arguments as one `repr` string, so it applies the name rule to the
+    dict before `loggable` turns it into text.
+- **Cost, measured:** `redact_text` on 64 KB takes 5-12 ms; on a 1 MB single lowercase run 213 ms (the mixed-case
+  check walks the run in Python). The proxy accepts 1 MB lines, so a flood of those costs CPU, bounded by the rate
+  limit. Left as is; a candidate for the final review (`run != run.lower() and run != run.upper()` would be C speed).
+- **Not covered, documented in SECURITY:** a secret of another shape in an ordinarily named argument (a short password
+  inside SQL), a token split by spaces or across two arguments, hex or other encodings.
+- **Mutation check on temp copies (2 in parallel):** 16 mutants (args, reason, tool or extras not redacted; clip
+  before redaction for strings and for `repr`; no NFKC; no name rule; no camelCase split; no `-` fold; every long run
+  redacted; configured secrets ignored; 33 instead of 32; no `token_fp` exemption; rejected-call dict not redacted;
+  HTTP token not registered). All caught; the unmutated copy passes and imports from the copy. Two tests were
+  strengthened before the run because a mutant would have survived them: the clip test gained a list argument (the
+  `repr` path) and the proxy test a camelCase name (`privateKey` and `apiKey` match without the split).
+- **Load:** the gate's mcp 2.x run had two failures, both timing: the detector's 2 s linear-time test, and one
+  parameter of `test_destructive_call_needs_an_explicit_yes` (`queue.Empty` after the test's 20 s read timeout).
+  Re-running that test failed different parameters each time, and a clean `git archive HEAD` copy without this change
+  failed it the same way while the CPU sat at 100 % from other projects' jobs. Not a regression; no bound widened.
+  Gate: ruff, format, mypy and `bench --check` clean; pytest 1267 + 2 timing failures (mcp 2.3.0, collected before
+  the last test edit) and 1268 + 2 timing failures of 1270 (mcp 1.30.0: the two detector bounds). The changed test
+  file and the four load-sensitive files (`test_audit_redaction`, `test_untrusted*`, `test_proxy_e2e`; 274 tests)
+  were then re-run under both SDKs every few minutes; the second attempt (10:39) passed in both. Attack cases: 942.

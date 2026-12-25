@@ -235,6 +235,8 @@ One entry (hashes shortened):
 
 `verify` prints the head hash. The chain is not keyed, so someone who can rewrite every audit file can also rebuild it. Record the head hash somewhere else and check it later with `verify --expect-head HASH`.
 
+Secrets are withheld before an entry is written: token-shaped strings (such as an approval token pasted into a note), the values of arguments named like credentials (`password`, `api_key`, `accessToken`, ...) and the HTTP token become `[redacted: ...]` placeholders. Other values are logged as sent, so protect the log like the database. Details in [SECURITY.md](SECURITY.md#known-limitations).
+
 ## Security benchmark
 
 `python -m sqlite_mcp_guard.bench` sends every attack in [`attack_corpus.py`](src/sqlite_mcp_guard/attack_corpus.py) through the real tool layer and records which defence stopped it. An attack counts as blocked only if it was refused or its output stayed within the caps, it was written to the audit log, and the database file did not change.
@@ -291,7 +293,7 @@ One entry (hashes shortened):
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 925 attack cases (the corpus plus fuzzing, per-layer, audit, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 942 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
 
 ## License
 

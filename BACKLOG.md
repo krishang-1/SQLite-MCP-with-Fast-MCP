@@ -10,7 +10,7 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
   `ENGINEERING_LOG.md`, baseline gate.
 - [ ] **M1: Fix the open security items from the v0.3.0 final review.** Each fix has a test that fails without it, and
   an attack test where it is a security property.
-  - [ ] M1a. Audit log redaction: token-shaped strings and anything the write-side refusal treats as a secret are
+  - [x] M1a. Audit log redaction: token-shaped strings and anything the write-side refusal treats as a secret are
     redacted in every audit entry (not only `propose_*`). Hash chain stays valid; `sqlite-mcp-audit verify` still
     works on old logs.
   - [ ] M1b. Proxy environment: minimal default environment for the upstream (`PATH`, `SYSTEMROOT`, `TEMP`,
