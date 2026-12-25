@@ -25,10 +25,10 @@ Base: the v0.3.0 PR (`overnight-2026-12-17`) was not merged when tonight started
   - [x] M1d. Token on loopback: HTTP transport requires a token always; explicit `--no-auth` works only on loopback
     and warns on stderr. Tests, README, SECURITY, CHANGELOG; recorded under "Needs Krishang" for a veto.
 - [ ] **M2: Held-out measurement of the injection detector.**
-  - [ ] Freeze the detector; write a new held-out corpus (at least 60 injections in styles the existing corpus does not
+  - [x] M2a. Freeze the detector; write a new held-out corpus (at least 60 injections in styles the existing corpus does not
     use, at least 100 realistic benign incident-tracker texts) before looking at any result. Measure once; record as
-    the held-out rates.
-  - [ ] Only then tune; report post-tuning numbers separately, labelled tuned-on-this-set. Held-out set in its own file
+    the held-out rates. (Result: 7 of 79 injections, 2 of 116 benign texts.)
+  - [ ] M2b. Only then tune; report post-tuning numbers separately, labelled tuned-on-this-set. Held-out set in its own file
     with a header saying why. Figures in benchmark output, README, SECURITY; say plainly what is not caught.
 - [ ] **M3: LLM red-team harness (experimental).** `python -m sqlite_mcp_guard.llm_redteam`, attacker model against
   the real server over stdio, scored by the audit log and a DB digest. Needs `ANTHROPIC_API_KEY` (clear exit if

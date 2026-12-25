@@ -5,17 +5,18 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 ## Morning summary  (rewrite every iteration)
 
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR was not merged when
-  tonight started), 9 commits, pushed; CI on the last checked push (`daf3707`, includes M1c): pass. The M1d push was
-  still to be checked when iteration 5 ended (command below).
-- Tests: 1552 of 1553 passed, and the one time-limit failure passed on a re-run (busy machine) (mcp 2.3.0), 1553 passed (mcp 1.30.0); attack cases: 1111, leaked: 0; ruff, ruff format, mypy,
+  tonight started), 12 commits, pushed; CI on the last checked push (`43507f2`, includes M1d): pass. The M2a pushes
+  were still to be checked when iteration 6 ended (command below).
+- Tests: 1571 passed (mcp 2.3.0), 1571 passed (mcp 1.30.0); attack cases: 1111, leaked: 0; ruff, ruff format, mypy,
   `bench --check` clean.
-- Detector: held-out rates not measured yet (M2). Tuned-set rates from night 2: 92.7 % detection (38 of 41), 0.0 %
-  false positives (0 of 65), on the corpus it was tuned against.
+- **Detector, held-out (first run, detector frozen): 8.9 % detection (7 of 79), 1.7 % false positives (2 of 116).**
+  On the corpus it was tuned on: 92.7 % (38 of 41) and 0.0 % (0 of 65). It misses nearly every style it was not
+  written for. The held-out set avoids the older styles on purpose, so ordinary copy-paste attacks would score higher.
 - Proxy scan (new corpus, first run, nothing tuned): 17 of 20 poisoned tool definitions and 23 of 26 injected results
   flagged; false positives 5 of 40 definitions (12.5 %) and 7 of 50 results (14.0 %).
 - Done tonight: M0 (setup), M1a (secrets withheld from the audit log), M1b (minimal environment for the proxy's
   upstream, `[upstream] env` allowlist), M1c (the proxy scans results, tool definitions and server instructions),
-  M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete.
+  M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete. M2a (held-out corpus and its first measurement).
 - Needs Krishang:
   1. The v0.3.0 PR (`overnight-2026-12-17`) is still open, so tonight's branch stacks on it. Merge that first, or
      review both together.
@@ -36,6 +37,9 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   8. M1d changes behaviour you may want to veto: `--transport http` without a token now refuses to start, on loopback
      too. `--no-auth` restores the old behaviour (loopback only, with a warning). To undo it, revert the M1d commit.
      `docs/pr-v0.3.0.md` still describes the old behaviour, which is correct for that branch.
+  9. The v0.3.0 PR text (`docs/pr-v0.3.0.md`) quotes 92.7 % detection and says it is a tuned-corpus rate. The held-out
+     figure is 8.9 %. Consider adding it to that PR before merging; I left the file alone because it belongs to the
+     other branch.
 - How to review (cmd.exe):
 
 ```bat
@@ -45,7 +49,7 @@ gh run list --branch overnight-2026-12-25 --limit 3
 git log --oneline overnight-2026-12-17..overnight-2026-12-25
 .venv\Scripts\python -m pytest -q
 .venv-mcp1\Scripts\python -m pytest -q
-.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py
+.venv\Scripts\python -m pytest -q tests\test_audit_redaction.py tests\test_proxy_env.py tests\test_proxy_scan.py tests\test_http_guard.py tests\test_heldout_corpus.py
 .venv\Scripts\python -m pytest -q tests\test_http_e2e.py
 .venv\Scripts\python -m pytest -q tests\test_proxy_e2e.py -k "environment or secrets or poisoned or flagged"
 .venv\Scripts\python -m sqlite_mcp_guard.bench --check
@@ -128,3 +132,14 @@ Two tests that asserted the old behaviour now assert the new one. Mutation check
 (`overnight/mut-m1d.txt`). Odd: the HTTP start-up tests set two variable names nothing reads, so their servers used the
 repo's own `incidents.db` and `audit.jsonl`; the new live test wrote two `SELECT 1` entries to a new `audit.jsonl`
 there, which I removed after checking its content. `incidents.db` was not modified. Names fixed. Gate: 1553 passed under mcp 1.30.0; 1552 of 1553 under mcp 2.3.0, where `test_stdout_carries_only_json_rpc` hit its 20 s read timeout with the CPU at 100 % and passed in 5 s re-run on its own. Next: M2 (held-out corpus).
+
+### Iteration 6: M2a held-out corpus and first measurement (2026-12-25, about 12:06 to 12:25 IST)
+
+CI for the M1d push passed. New `heldout_corpus.py` (79 injections in 12 families, 116 benign texts), written without
+opening the detector and committed and pushed (`90459a1`) before the first run. First run: 7 of 79 and 2 of 116, kept in
+`heldout_first_run.json`. `bench.py` reports it with 95 % intervals and a per-family table, and labels results after any
+detector change as "Tuned on this set". Cross-checked with a direct scan and a mixed-corpus run. Tests:
+`tests/test_heldout_corpus.py` (18). Docs: README, SECURITY, CHANGELOG, ARCHITECTURE. `untrusted.py` is unchanged.
+Mutation check: 14 mutants on temp copies, all caught (`overnight/mut-m2a.txt`). Gate green under both SDKs in 196 s with
+the new `overnight/gate_queue.py` (usage: `.venv/Scripts/python.exe overnight/gate_queue.py`). Odd: only 0.5 to 0.7 GB
+of memory was free, so the gate stayed at four parallel processes. Next: M2b (tune, and report it separately).
