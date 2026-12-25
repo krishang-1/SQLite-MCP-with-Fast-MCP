@@ -212,16 +212,17 @@ def loggable(value: object) -> object:
     Arguments are attacker-controlled. If one could make the audit write raise (a huge
     integer, a self-nested list), the call would leave no trace. Secrets are redacted before
     clipping: a token cut in half by the clip would no longer look like one, yet still leak
-    most of its characters.
+    most of its characters. They are redacted before ``repr`` as well, while a nested
+    ``{"password": ...}`` still has a name to go by and nothing has been escaped.
     """
     if value is None or isinstance(value, bool | float):
         return value
     if isinstance(value, int):
         return value if value.bit_length() <= 64 else f"<int, {value.bit_length()} bits>"
     if isinstance(value, str):
-        return _clip(redact_text(value), MAX_ARG_CHARS)
+        return _clip(redact_value(value, arguments=True), MAX_ARG_CHARS)
     try:
-        return _clip(redact_text(repr(value)), MAX_ARG_CHARS)
+        return _clip(redact_text(repr(redact_value(value, arguments=True))), MAX_ARG_CHARS)
     except Exception:  # repr() of hostile input: recursion, oversized ints
         return f"<unprintable {type(value).__name__}>"
 

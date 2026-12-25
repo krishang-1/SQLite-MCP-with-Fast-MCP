@@ -20,6 +20,7 @@ and strings shaped like an approval token (ids and page cursors of other APIs lo
 from __future__ import annotations
 
 import base64
+import codecs
 import json
 import re
 from dataclasses import dataclass
@@ -132,8 +133,31 @@ def _is_text(item: object) -> bool:
     return isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
 
 
-def _decoded_payload(item: object) -> str:
-    """The text inside a base64 image, audio or resource payload; empty if it is really binary.
+# Readable stretches inside binary data, as the ``strings`` tool finds them.
+_TEXT_RUN = re.compile(r"[^\x00-\x08\x0e-\x1f\x7f-\x9f\ufffd]{12,}")
+
+
+def _payload_text(raw: bytes) -> str:
+    """The text a lenient client could show for ``raw``. One invalid byte does not make a text
+    file binary to it, so what does not decode as a whole is searched for readable stretches."""
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16", errors="replace")
+    try:
+        if b"\x00" not in raw:
+            return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    # UTF-16 without a byte-order mark: every other byte of Latin text is zero.
+    views = [raw.decode(encoding, errors="replace") for encoding in ("utf-8", "utf-16-le", "utf-16-be")]
+    zeros = [0, raw[1::2].count(0), raw[::2].count(0)]
+    likely = [
+        view for view, count in zip(views, zeros, strict=True) if view is views[0] or count > len(raw) / 4
+    ]
+    return "\n".join(run for view in likely for run in _TEXT_RUN.findall(view))
+
+
+def _decoded_payload(item: object, max_chars: int) -> str:
+    """The text inside a base64 image, audio or resource payload; empty if there is none.
     An SVG image or a text file sent as a blob is text the client may show to the model."""
     if not isinstance(item, dict):
         return ""
@@ -141,10 +165,12 @@ def _decoded_payload(item: object) -> str:
     payload = resource.get("blob") if isinstance(resource, dict) else item.get("data")
     if not isinstance(payload, str):
         return ""
-    try:
-        return base64.b64decode(payload, validate=False).decode("utf-8")
-    except ValueError:
-        return ""
+    # Read like the most lenient decoder (Node's): URL-safe letters count, padding is optional.
+    # A payload longer than the cap is never forwarded, so its start is enough.
+    plain = payload[: 2 * max_chars].replace("-", "+").replace("_", "/")
+    data = re.sub(r"[^A-Za-z0-9+/]", "", plain)
+    data = data[: len(data) - (len(data) % 4 == 1)]
+    return _payload_text(base64.b64decode(data + "=" * (-len(data) % 4)))
 
 
 def screen_result(
@@ -159,6 +185,8 @@ def screen_result(
     """
     content = list(result["content"])
     out = {**result, "content": content}
+    if not isinstance(out.get("isError", False), bool):
+        del out["isError"]  # text in place of the flag would be forwarded without being read
     flags: list[Flag] = []
     kept = 0  # characters scanned and still in the result
     work = 4 * max_chars  # under redact, flagged parts free their space; this bounds the total
@@ -204,7 +232,7 @@ def screen_result(
         if kept >= max_chars:
             break
         if not _is_text(item):
-            replacement = screen(f"content[{i}]", _dump(item), _decoded_payload(item))
+            replacement = screen(f"content[{i}]", _dump(item), _decoded_payload(item, max_chars))
             if replacement is not None:
                 content[i] = {"type": "text", "text": replacement}
     # structuredContent, _meta and anything a later protocol version adds.

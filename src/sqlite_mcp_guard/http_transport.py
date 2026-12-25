@@ -12,7 +12,7 @@ logging goes through ours, to stderr.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING
 
 from sqlite_mcp_guard.http_guard import (
     ASGIApp,
@@ -27,6 +27,9 @@ from sqlite_mcp_guard.http_guard import (
 from sqlite_mcp_guard.redaction import register_secret
 from sqlite_mcp_guard.sdk import Server, streamable_http_app
 from sqlite_mcp_guard.tools import GuardedTools
+
+if TYPE_CHECKING:
+    import uvicorn
 
 log = logging.getLogger("sqlite_mcp_guard.http")
 
@@ -69,6 +72,24 @@ def build_app(
     return HttpGuard(inner, config, audit_sink(tools.audit))
 
 
+def uvicorn_config(app: ASGIApp, *, host: str, port: int) -> uvicorn.Config:
+    import uvicorn
+
+    return uvicorn.Config(
+        app,
+        host=host.strip("[]"),
+        port=port,
+        log_config=None,
+        access_log=False,
+        lifespan="on",
+        # On by default, uvicorn takes the client address from X-Forwarded-For when the peer is
+        # loopback (or whatever FORWARDED_ALLOW_IPS says). Any local program could then send a
+        # new address with every guess, never be locked out, and write addresses of its choice
+        # into the audit log. The guard decides by the address of the connection only.
+        proxy_headers=False,
+    )
+
+
 def serve(
     server: Server,
     tools: GuardedTools,
@@ -87,7 +108,4 @@ def serve(
         log.warning("--no-auth: every program on this machine, under any account, can call the tools")
     app = build_app(server, tools, host=host, port=port, token=token, no_auth=no_auth)
     log.info("listening on http://%s:%d/mcp (auth: %s)", host, port, "bearer" if token else "none")
-    config: Any = uvicorn.Config(
-        app, host=host.strip("[]"), port=port, log_config=None, access_log=False, lifespan="on"
-    )
-    uvicorn.Server(config).run()
+    uvicorn.Server(uvicorn_config(app, host=host, port=port)).run()

@@ -186,6 +186,25 @@ shape that must stay unflagged.
   loopback client addresses. Command-line options can no longer be abbreviated, so `--no` does not switch
   authentication off. **Earlier commits:** set `SQLITE_MCP_HTTP_TOKEN_FILE` or `SQLITE_MCP_HTTP_TOKEN`, or add `--no-auth`.
 
+### Second security review (before release)
+
+An adversarial pass over the fixes above found these. Each is fixed with a test that fails without the fix.
+
+- **HTTP: any local program could choose its own client address.** uvicorn takes the address from `X-Forwarded-For` when
+  the connection comes from loopback, and that was left on. A new address with every guess escaped the failure lockout,
+  and the made-up addresses were written to the audit log. The header is ignored now (`proxy_headers=False`).
+- **Audit log: secrets survived in less obvious places.** A `password` nested inside a proxied argument, or inside an
+  argument that is itself JSON text; an argument name longer than 64 characters; names such as `DBPassword`,
+  `password2`, `access_key` or `user.password`; a token split by an invisible character; a token cut in two by the clip
+  of a rejection reason, an argument name or an upstream error message; a configured secret with a backslash or a quote
+  inside a list.
+- **Proxy: background tasks went around the checks.** A `tools/call` with a `task` parameter asks the upstream to run it in
+  the background, and `tasks/result` then returned the result uncapped, unscanned and unaudited. `tasks/*` requests are
+  refused now, and so is a `tools/call` with any parameter besides `name`, `arguments` and `_meta`.
+- **Proxy scan: text it did not read.** A base64 text blob with one invalid byte, in UTF-16 or in loosely written base64;
+  text inside a binary file; a string in place of the `isError` flag (now dropped); the upstream's own name and title
+  in `serverInfo` (now scanned, and replaced under `redact`); server `instructions` that are not a string (now dropped).
+
 ### Documentation
 
 - SECURITY has a section on what the injection detector looks for and what it misses, with the held-out rate first.

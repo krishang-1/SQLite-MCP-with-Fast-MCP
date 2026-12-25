@@ -48,6 +48,7 @@ from sqlite_mcp_guard.errors import GuardrailViolation, Layer
 from sqlite_mcp_guard.proxy_env import build_upstream_environment
 from sqlite_mcp_guard.proxy_guard import ProxyGuard, wire_bytes
 from sqlite_mcp_guard.proxy_policy import ProxyPolicyError, load_proxy_policy
+from sqlite_mcp_guard.redaction import redact_arguments
 
 log = logging.getLogger("sqlite_mcp_guard")
 
@@ -136,7 +137,10 @@ def _audit_args(tool: object, arguments: object) -> dict[str, Any]:
     if not isinstance(tool, str):
         out["requested_tool"] = loggable(tool)
     if isinstance(arguments, dict):
-        out.update({str(k)[:64]: loggable(v) for k, v in list(arguments.items())[:20]})
+        # Redacted by the whole name, then clipped: the 64 characters kept of a longer name need
+        # not show that it ends in "password", and could end in half a token.
+        kept = redact_arguments(dict(list(arguments.items())[:20]))
+        out.update({str(k)[:64]: loggable(v) for k, v in kept.items()})
     elif arguments is not None:
         out["arguments"] = loggable(arguments)
     return out
@@ -309,6 +313,11 @@ class Relay:
         if method == "tools/call":
             self._tool_call(message)
             return
+        if method.startswith("tasks/"):
+            # ``tasks/result`` returns the result of a tool call made in the background, which
+            # nothing here would cap, scan or audit. Calls cannot start a task either.
+            self._send_client(_error(request_id, -32601, "the guard proxy does not support tasks"))
+            return
         if method == "initialize":
             params = message.get("params")
             capabilities = params.get("capabilities") if isinstance(params, dict) else None
@@ -353,6 +362,7 @@ class Relay:
             return
         try:
             destructive = self.guard.check_call(name, arguments)
+            self.guard.check_params(params if isinstance(params, dict) else {})
             self.guard.require_listed(tool)  # check_call has refused names outside the policy
             if destructive:
                 self._needs_user(message, tool, args, started)
@@ -486,8 +496,11 @@ class Relay:
             self._send_client(self._filtered_list(message, forwarded))
         elif forwarded.method == "initialize" and isinstance(message.get("result"), dict):
             result, reasons = self.guard.screen_instructions(message["result"])
-            if reasons:
-                self._audit_flagged("initialize", [{"where": "instructions", "reasons": reasons}], forwarded)
+            result, about_server = self.guard.screen_server_info(result)
+            found = (("instructions", reasons), ("serverInfo", about_server))
+            warnings = [{"where": where, "reasons": why} for where, why in found if why]
+            if warnings:
+                self._audit_flagged("initialize", warnings, forwarded)
             self._send_client({**message, "result": result})
         else:
             self._send_client(message)

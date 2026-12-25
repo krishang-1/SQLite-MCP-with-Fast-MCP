@@ -1089,3 +1089,50 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   that have such tests, so the claim in SECURITY still held; it was replaced by a glob that only one file matches.
 - **Gate:** green in 314 s: 1928 passed (mcp 2.3.0), 1923 passed and 5 skipped (mcp 1.30.0), 1182 attack cases, 0 leaked. No file
   under `src` changed, and the regenerated benchmark is identical.
+
+### Final review: attacking tonight's changes
+
+One pass over M1 to M3 with probes against the real modules and processes first, fixes second. Every finding below was
+reproduced before it was fixed.
+
+- **HTTP front door (the worst one).** `uvicorn.Config` has `proxy_headers=True` by default and trusts `127.0.0.1` and `::1`,
+  so for a connection from loopback `scope["client"]` was whatever `X-Forwarded-For` said. Twelve wrong tokens with twelve
+  addresses got twelve 401s and no lockout, and the audit log held the twelve invented addresses. SECURITY said the
+  header was not trusted; that was true of our code and false of the server. With `FORWARDED_ALLOW_IPS=*` in the
+  environment a remote peer could also have claimed to be loopback, which is what `--no-auth` checks. Now
+  `proxy_headers=False`. It was there since N2b. *Why no test saw it:* the end-to-end fixture builds its own
+  `uvicorn.Config`, so `serve` was only covered by start-up tests. The new test runs the real command.
+  Not a way to guess the token: it has at least 32 characters. No bypass found in the bind check itself (`127.1`, `localhost.`,
+  `::ffff:0.0.0.0`, `[::]`, `0` were already tested and are refused).
+- **Audit redaction.** The common cause of most leaks was order: a value was turned into a string, or a string was clipped,
+  before the rule that needed the whole thing had run.
+  - `_audit_args` logged a nested object as its `repr`, so `{"config": {"password": ...}}` had no argument name left to
+    match. The same call to an unknown tool of the server itself was already handled (`_redact_rejected`).
+  - Names were clipped to 64 characters before the name rule, the rejection reason to 300 and upstream errors to
+    `max_error_chars` before the token rule. `clip_before_token` handles the last one: the model gets the clipped message
+    too, and redacting it there would change what it sees.
+  - `repr` doubles backslashes, so a configured secret with one was not found inside a list.
+  - New rules: JSON text in a string argument is read by its names (with a hook, because a repeated key would hide its first
+    value); more spellings of names (`DBPassword`, `password2`, `access_key`, `user.password`); invisible characters are dropped
+    before the token check. Line breaks are not dropped: joining lines makes 32-letter runs out of ordinary words.
+  - Left as documented limits: a password in SQL or prose, a token split by spaces, standard base64 with `+` or `/`, hex.
+- **Proxy scan and relay.**
+  - *Tasks.* `task` in `tools/call` makes the upstream answer with a task id, and `tasks/result` returns the real result. The
+    relay passed `tasks/*` through like any other method: no cap, no marker, no scan, no audit entry. Both are refused now.
+    `tools/call` is an allowlist of three members (`name`, `arguments`, `_meta`), so the next such extension is refused by default.
+  - *Blobs.* The payload had to be valid UTF-8 as a whole, so one `\xff` at the end hid a text file. Invalid data is now searched
+    for readable stretches of 12 or more characters, also as UTF-16. 60 random binary blobs raise no flag.
+  - `isError` was copied without a look, so it could hold a sentence; `serverInfo` (name, title) was not scanned.
+  - A description that changes after `tools/list` is covered: every listing is scanned again, and calls are refused after
+    `list_changed` until there is a new one.
+- **Proxy environment.** No way found to get an unlisted variable through. A limit was missing from SECURITY: on Linux a child
+  of the same user can usually read `/proc/<pid>/environ` of the proxy. A minimal environment is not a sandbox.
+- **LLM harness.** Nothing found. Probed with sockets blocked: importing it does not import `anthropic`; no key, a blank key, `CI`
+  set, and a budget of 0, -1, `nan` or `inf` all stop before a client is built; the largest first request costs at most the
+  budget, and a failed request is charged in full; the server under test does not get the key. `--price` lower than the
+  list price makes the limit wrong, which is up to the person who types it.
+- **Mutation check on temp copies (`overnight/mut-final3.txt`):** 30 mutants. Four survived the first run. Two were second layers
+  hidden by the first (redaction inside `loggable`, the split of `DBToken`), two were weak tests (UTF-16 with a byte-order mark was
+  also found by counting zeros; the URL-safe letters came after the text). A test was added or sharpened for each; all are caught.
+- **Gate speed:** `overnight/gate_queue.py` now runs the HTTP and proxy end-to-end files as six independent parts. The parts are
+  disjoint and add up to every test.

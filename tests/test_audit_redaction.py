@@ -14,10 +14,12 @@ import secrets
 import pytest
 
 from sqlite_mcp_guard import audit_chain, redaction
-from sqlite_mcp_guard.audit import MAX_ARG_CHARS, AuditLogger
+from sqlite_mcp_guard.audit import MAX_ARG_CHARS, AuditLogger, loggable
 from sqlite_mcp_guard.audit_cli import main as audit_main
 from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.http_guard import audit_sink
+from sqlite_mcp_guard.proxy_guard import ProxyGuard
+from sqlite_mcp_guard.proxy_policy import ProxyPolicy
 from sqlite_mcp_guard.proxy_relay import _audit_args
 from sqlite_mcp_guard.redaction import (
     REDACTED_ARGUMENT,
@@ -291,3 +293,122 @@ def test_old_log_with_a_clear_token_still_verifies_and_extends(tmp_path, capsys)
     assert json.loads(lines[1])["prev_hash"] == old["hash"]
     assert audit_main(["verify", "--path", str(path)]) == 0
     assert "OK" in capsys.readouterr().out.upper()
+
+
+# -------------------------------------------------------- final review of night 3
+
+
+@pytest.mark.attack("audit secret exposure")
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"config": {"password": "hunter2-hunter2"}},
+        {"accounts": [{"name": "ci", "api_key": "hunter2-hunter2"}]},
+        {"body": '{"user": "ci", "password": "hunter2-hunter2"}'},
+        {"body": ' [{"auth": {"pwd": "hunter2-hunter2"}}]'},
+        {"body": '{"password": "hunter2-hunter2", "password": null}'},
+        {"x" * 60 + "_password": "hunter2-hunter2"},
+    ],
+    ids=["nested", "in-a-list", "json-string", "json-string-deep", "json-repeated-key", "name-over-the-clip"],
+)
+def test_secret_below_the_top_level_of_proxied_arguments_is_withheld(tmp_path, arguments):
+    """The proxy logs each argument as one string, so the names inside it must be read first."""
+    log = AuditLogger(tmp_path / "a.jsonl")
+    record(log, tool="echo", args=_audit_args("echo", arguments))
+    assert not leaks(raw_log(log), "hunter2-hunter2", window=5)
+
+
+@pytest.mark.attack("audit secret exposure")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "DBPassword",
+        "DBToken",
+        "dbpassword",
+        "password2",
+        "passwords",
+        "user.password",
+        "access key",
+        "aws_access_key",
+        "clientsecret",
+        "authtoken",
+        "token1",
+        "jwt",
+        "bearer",
+        "ｐassword",
+        "pass\u200bword",
+        "API-Key",
+    ],
+)
+def test_credential_names_in_other_spellings_are_recognised(name):
+    assert redact_arguments({name: "hunter2"})[name] == REDACTED_ARGUMENT
+
+
+@pytest.mark.parametrize(
+    "name", ["max_tokens", "tokenizer", "author", "secretary", "key", "keyboard", "compass"]
+)
+def test_names_that_only_resemble_a_credential_keep_their_value(name):
+    assert redact_arguments({name: "plain"}) == {name: "plain"}
+
+
+@pytest.mark.attack("audit secret exposure")
+@pytest.mark.parametrize("hidden", ["\u200b", "\u00ad", "\u2060", "\ufe0f"])
+def test_token_split_by_an_invisible_character_is_withheld(hidden):
+    split = TOKEN[:16] + hidden + TOKEN[16:]
+    assert redact_text(f"note: {split}") == REDACTED_TOKEN
+    assert not leaks(str(redact_arguments({"a": [json.dumps([split])]})), TOKEN)
+
+
+def test_words_on_separate_lines_are_not_joined_into_a_token():
+    text = "Caf\u00e9\n" + "\n".join(["Deploy", "finished", "without", "errors", "Rollback", "not", "needed"])
+    assert redact_text(text) == text
+
+
+@pytest.mark.attack("audit secret exposure")
+def test_token_across_the_clip_of_a_rejection_reason_is_withheld(tools):
+    """The SDK's message quotes the unknown tool name; it was cut at 300 characters first."""
+    with pytest.raises(GuardrailViolation):
+        tools.reject_call(requested_tool="x", arguments={}, reason="Unknown tool: " + "x" * 270 + " " + TOKEN)
+    assert not leaks(raw_log(tools.audit), TOKEN)
+
+
+@pytest.mark.attack("audit secret exposure")
+def test_token_across_the_clip_of_an_argument_name_is_withheld(tmp_path):
+    log = AuditLogger(tmp_path / "a.jsonl")
+    record(log, args=_audit_args("echo", {"x" * 40 + " " + TOKEN: 1}))
+    assert not leaks(raw_log(log), TOKEN)
+
+
+@pytest.mark.attack("audit secret exposure")
+def test_token_across_the_clip_of_an_upstream_error_is_withheld():
+    guard = ProxyGuard(ProxyPolicy.model_validate({"tools": {"echo": {}}}))
+    limit = guard.policy.proxy.max_error_chars
+    message = guard.cap_error({"code": 1, "message": "e " * (limit // 2 - 10) + TOKEN + " tail"})["message"]
+    assert not leaks(message, TOKEN)
+    assert "chars clipped]" in message
+    plain = guard.cap_error({"code": 1, "message": "E" * 5000})["message"]
+    assert plain.startswith("E" * limit + "..."), "a long run that is no token is clipped where the limit is"
+
+
+@pytest.mark.attack("audit secret exposure")
+def test_configured_secret_that_repr_would_escape_is_withheld(tmp_path):
+    secret = "back\\slash'quote\"secret"
+    redaction.register_secret(secret)
+    log = AuditLogger(tmp_path / "a.jsonl")
+    record(log, args=_audit_args("echo", {"list": [secret]}))
+    assert "slash" not in raw_log(log)
+
+
+@pytest.mark.attack("audit secret exposure")
+def test_wrong_typed_argument_with_a_secret_inside_is_withheld(tools):
+    with pytest.raises(GuardrailViolation):
+        tools.query_readonly(sql={"password": "hunter2-hunter2"}, limit=5)
+    assert "hunter2" not in raw_log(tools.audit)
+    assert "hunter2" not in str(loggable([{"apiKey": "hunter2-hunter2"}]))
+
+
+def test_json_arguments_without_a_secret_are_logged_as_sent():
+    body = '{"b": 1,  "a": [true, null, 1.50], "max_tokens": 5}'
+    assert _audit_args("echo", {"body": body}) == {"body": body}
+    broken = '{"b": 1,'
+    assert _audit_args("echo", {"body": broken}) == {"body": broken}

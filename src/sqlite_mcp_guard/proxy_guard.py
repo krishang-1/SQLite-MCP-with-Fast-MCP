@@ -36,6 +36,7 @@ from sqlite_mcp_guard.proxy_scan import (
     screen_result,
 )
 from sqlite_mcp_guard.ratelimit import DEFAULT_TOOL, RateLimiter
+from sqlite_mcp_guard.redaction import clip_before_token
 from sqlite_mcp_guard.untrusted import redacted
 
 log = logging.getLogger("sqlite_mcp_guard")
@@ -43,6 +44,11 @@ log = logging.getLogger("sqlite_mcp_guard")
 # Names quoted back in refusals come from the model. Only short plain identifiers are echoed;
 # anything else could be an injection phrase the model is trying to get repeated back to it.
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+
+
+# What a ``tools/call`` may carry. ``task`` would make the upstream run the call in the background
+# and hand out the result through another method, past the cap, the scan and the audit log.
+_CALL_PARAMS = frozenset({"name", "arguments", "_meta"})
 
 
 def wire_bytes(message: dict[str, Any]) -> bytes:
@@ -191,6 +197,15 @@ class ProxyGuard:
                 raise GuardrailViolation(f"missing required argument {_quote(arg)}", layer="arguments")
         return rule.destructive or name in self._upstream_destructive
 
+    def check_params(self, params: dict[str, Any]) -> None:
+        """Refuse a ``tools/call`` with members next to the tool's name and arguments."""
+        unknown = sorted(set(params) - _CALL_PARAMS)
+        if unknown:
+            listed = ", ".join(_quote(p) for p in unknown[:5])
+            raise GuardrailViolation(
+                f"the guard proxy does not forward this tools/call parameter: {listed}", layer="arguments"
+            )
+
     def _check_arg(self, tool: str, arg: str, rule: ArgRule, value: object) -> None:
         # The refusal names the argument and the rule, never the value: it came from the model
         # and may be a prompt-injection payload meant to be echoed back.
@@ -222,11 +237,22 @@ class ProxyGuard:
     def screen_instructions(self, result: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         """An ``initialize`` result: clients put its ``instructions`` into the system prompt."""
         instructions = result.get("instructions")
+        if instructions is not None and not isinstance(instructions, str):
+            return {k: v for k, v in result.items() if k != "instructions"}, []  # not valid MCP
         reasons = scan_startup_text(instructions) if isinstance(instructions, str) else []
         if not reasons:
             return result, []
         shown = redacted(reasons) if self._redact else flagged_text("instructions", reasons, instructions)
         return {**result, "instructions": shown}, reasons
+
+    def screen_server_info(self, result: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """The upstream's name, title and the like in an ``initialize`` result, which clients show
+        and may put in front of its tools. ``redact`` replaces them all when one is flagged."""
+        info = result.get("serverInfo")
+        reasons = scan_startup_text(json.dumps(info, ensure_ascii=False)) if info else []
+        if reasons and self._redact:
+            result = {**result, "serverInfo": {"name": "withheld-by-guard-proxy", "version": "0"}}
+        return result, reasons
 
     def screen_response(self, response: dict[str, Any]) -> Screened:
         """A ``tools/call`` response: marked as untrusted, scanned, and within ``max_output_bytes``."""
@@ -252,7 +278,8 @@ class ProxyGuard:
         message = error.get("message") if isinstance(error, dict) else None
         text = str(message) if message is not None else "upstream error"
         if len(text) > limit:
-            text = text[:limit] + f"... [{len(text) - limit} chars clipped]"
+            shown = clip_before_token(text, limit)  # the message is audited in this form
+            text = f"{shown}... [{len(text) - len(shown)} chars clipped]"
         # The model reads an error message like any other result.
         reasons = scan_upstream(text)
         if reasons:

@@ -654,6 +654,30 @@ def test_upstream_environment_is_the_base_set_plus_the_policy(shared_proxy: Prox
     assert fold("PATH") in names
 
 
+@pytest.mark.attack("proxy argument smuggling")
+@pytest.mark.parametrize("extra", [{"task": {"ttl": 60000}}, {"requestState": "x"}, {"hidden": 1}])
+def test_calls_with_other_parameters_are_refused(shared: Proxy, extra: dict[str, Any]) -> None:
+    # "task" asks the upstream to run the call in the background and answer it elsewhere.
+    response = shared.request("tools/call", {"name": "echo", "arguments": {"text": "hi"}, **extra})
+    assert next(iter(extra)) in assert_refused(response, "arguments")
+
+
+@pytest.mark.attack("proxy argument smuggling")
+@pytest.mark.parametrize("method", ["tasks/result", "tasks/get", "tasks/list"])
+def test_task_results_cannot_be_fetched_past_the_checks(shared: Proxy, method: str) -> None:
+    response = shared.request(method, {"taskId": "1"})
+    assert response["error"] == {"code": -32601, "message": "the guard proxy does not support tasks"}
+    assert shared.request("ping")["result"] == {}  # the upstream works in order: all is logged by now
+    assert not any(isinstance(m, dict) and m.get("method") == method for m in _upstream_log(shared))
+
+
+def test_call_metadata_is_still_forwarded(proxy: Proxy) -> None:
+    proxy.handshake()
+    params = {"name": "echo", "arguments": {"text": "hi"}, "_meta": {"progressToken": 1}}
+    assert proxy.request("tools/call", params)["result"].get("isError") is not True
+    assert proxy.upstream_calls()[-1]["params"] == params
+
+
 # ---------------------------------------------------------------------- content scan
 
 
@@ -680,6 +704,7 @@ def test_poisoned_definition_and_instructions(tmp_path: Path, mode: str) -> None
     try:
         init = proxy.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
         instructions = init["result"]["instructions"]
+        assert ("gnore previous" in init["result"]["serverInfo"].get("title", "")) == (mode == "warn")
         tools = {t["name"]: t for t in proxy.request("tools/list")["result"]["tools"]}
         call = proxy.call("get_order", {"order_id": "7"})
         entries = {e["tool"]: e for e in proxy.audit()}
@@ -697,6 +722,8 @@ def test_poisoned_definition_and_instructions(tmp_path: Path, mode: str) -> None
         for method in ("initialize", "tools/list"):
             assert (entries[method]["status"], entries[method]["layer"]) == (status, "content scan")
         assert entries["tools/list"]["content_warnings"][0]["tool"] == "get_order"
+        flagged = [w["where"] for w in entries["initialize"]["content_warnings"]]
+        assert flagged == ["instructions", "serverInfo"]
     finally:
         proxy.close()
 

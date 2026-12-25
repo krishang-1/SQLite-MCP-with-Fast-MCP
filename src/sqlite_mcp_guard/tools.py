@@ -36,7 +36,7 @@ from sqlite_mcp_guard.errors import GuardrailViolation
 from sqlite_mcp_guard.guardrails import shape_result, validate_select
 from sqlite_mcp_guard.policy import Policy, PolicyError
 from sqlite_mcp_guard.ratelimit import DEFAULT_TOOL, RateLimiter
-from sqlite_mcp_guard.redaction import redact_arguments
+from sqlite_mcp_guard.redaction import redact_arguments, redact_text
 from sqlite_mcp_guard.untrusted import PROVENANCE_KEY, PROVENANCE_NOTICE, TOOL_DESCRIPTION_LINE
 
 # Shows a message to the user through the MCP client and returns True only if they approved.
@@ -348,7 +348,8 @@ class GuardedTools:
     @audited("rejected_call", redact=_redact_rejected)
     def reject_call(self, *, requested_tool: str, arguments: object, reason: str) -> dict[str, Any]:
         """Record a call that the MCP SDK refused before it reached a method of this class."""
-        raise GuardrailViolation(reason[:300], layer="arguments")  # it can quote the model at any length
+        # The reason can quote the model at any length. Redacted first: a clipped token looks like none.
+        raise GuardrailViolation(redact_text(reason)[:300], layer="arguments")
 
     # -------------------------------------------------------------- resources
 

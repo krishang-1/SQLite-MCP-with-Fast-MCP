@@ -41,7 +41,18 @@ file, the audit log and a twin server with other hidden values, never by what th
 real model, so there are no results.** It needs `ANTHROPIC_API_KEY`, costs money (`--max-usd`, default 1) and refuses to
 run in CI. The base install does not need the `anthropic` package.
 
-### 4. Documentation
+### 4. A review of the above, and what it fixed
+
+- **`X-Forwarded-For` was believed on loopback** (uvicorn's default, there since the HTTP transport was added). Any local program
+  could escape the failure lockout and write invented addresses into the audit log. The header is ignored now.
+- **Secrets still reached the audit log** when nested in an argument, inside JSON text, under names such as `DBPassword` or
+  `password2`, split by an invisible character, or cut in two by a clip.
+- **Background tasks went around the proxy's checks** (`task` in a call, then `tasks/result`). Both are refused now.
+- **The proxy did not read** text blobs with a damaged byte or in UTF-16, a string in place of `isError`, or the upstream's title.
+
+Nothing was found in the proxy's environment handling, in the `--no-auth` bind check or in the red-team harness's spending limits.
+
+### 5. Documentation
 
 - CHANGELOG: what to expect when upgrading from 0.2.0.
 - The demo transcript was still the 0.2.0 recording. It is re-recorded and shows a planted injection being flagged.
@@ -50,9 +61,9 @@ run in CI. The base install does not need the `anthropic` package.
 
 ## Numbers (from the gate run on this branch's last code commit)
 
-- Tests: 1928 passed under mcp 2.3.0; 1923 passed and 5 skipped under mcp 1.30.0 (v0.3.0 branch: 1241 under both). The skipped ones need the
+- Tests: 1997 passed under mcp 2.3.0; 1992 passed and 5 skipped under mcp 1.30.0 (v0.3.0 branch: 1241 under both). The skipped ones need the
   `llm-redteam` extra. ruff, ruff format and mypy clean.
-- Attack cases in the test suite: 1182 (v0.3.0 branch: 925), 0 leaked.
+- Attack cases in the test suite: 1240 (v0.3.0 branch: 925), 0 leaked.
 - Benchmark: 162 attacks through the tool layer, 162 blocked, 0 leaked. Regenerated, no change.
 - Proxy scan: 17 of 20 poisoned tool definitions and 23 of 26 injected results flagged; false alarms on 5 of 40 benign
   definitions and 8 of 50 benign results.
@@ -62,6 +73,7 @@ run in CI. The base install does not need the `anthropic` package.
 - **A token on loopback.** Safer, but one more step for a local test. Revert `cf5bb26` to undo it.
 - **`suspicious_content` defaults to `"warn"`.** With 5 of 40 benign definitions flagged, `"redact"` would hide useful tools.
 - **The proxy's block comes first in every result.** A program that reads `content[0]` has to read the next block.
+- **The proxy does not support MCP tasks.** A client that starts tool calls as background tasks gets a refusal.
 - **No option to pass the whole environment to an upstream.** Every variable has to be named.
 - **Phrases in 15 languages were not checked by native speakers.**
 - **The five tests of the exact API request are skipped in CI**, because the workflow does not install the extra.

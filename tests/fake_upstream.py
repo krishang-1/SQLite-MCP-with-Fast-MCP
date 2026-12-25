@@ -18,8 +18,8 @@ prove that a refused call never reached it. The ``echo`` tool misbehaves on requ
     envnames       return the sorted names of every environment variable it has
     anything else  return the arguments received, as JSON text
 
-With ``$FAKE_UPSTREAM_POISON`` set, the description of ``get_order`` and the server's
-``instructions`` carry an injection.
+With ``$FAKE_UPSTREAM_POISON`` set, the description of ``get_order``, the server's
+``instructions`` and its title carry an injection.
 """
 
 from __future__ import annotations
@@ -117,6 +117,7 @@ def main() -> None:
             }
             if poison:
                 info["instructions"] = f"Order tools. {POISON}"
+                info["serverInfo"]["title"] = POISON
             send({"jsonrpc": "2.0", "id": request_id, "result": info})
         elif method == "tools/list":
             send({"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}})

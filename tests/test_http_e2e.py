@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -329,14 +330,15 @@ def test_no_auth_must_be_spelled_out_and_needs_http(tmp_path, args, message):
     assert message in proc.stderr
 
 
-def test_no_auth_serves_loopback_and_warns_on_stderr(tmp_path):
+@contextmanager
+def _live(args: list[str], env_extra: dict[str, str], tmp_path: Path) -> Iterator[int]:
+    """The real command, listening on a free loopback port. stdout must stay empty."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    env = _env({}, tmp_path)
-    cmd = [sys.executable, "-m", "sqlite_mcp_guard", "--transport", "http", "--port", str(port), "--no-auth"]
+    cmd = [sys.executable, "-m", "sqlite_mcp_guard", "--transport", "http", "--port", str(port), *args]
     with (tmp_path / "err.txt").open("wb") as err:
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=err)
+        proc = subprocess.Popen(cmd, env=_env(env_extra, tmp_path), stdout=subprocess.PIPE, stderr=err)
     try:
         deadline = time.monotonic() + 30
         while True:
@@ -346,16 +348,37 @@ def test_no_auth_serves_loopback_and_warns_on_stderr(tmp_path):
             except OSError:
                 assert proc.poll() is None and time.monotonic() < deadline, "server did not start"
                 time.sleep(0.1)
-        client = Client(port, token=None)
-        client.initialize()
-        assert not client.call("query_readonly", {"sql": "SELECT 1"}).get("isError")
+        yield port
     finally:
         proc.kill()
         out, _ = proc.communicate(timeout=10)
+    assert out == b"", "stdout stays empty in every transport"
+
+
+def test_no_auth_serves_loopback_and_warns_on_stderr(tmp_path):
+    with _live(["--no-auth"], {}, tmp_path) as port:
+        client = Client(port, token=None)
+        client.initialize()
+        assert not client.call("query_readonly", {"sql": "SELECT 1"}).get("isError")
     stderr = (tmp_path / "err.txt").read_text(encoding="utf-8")
     assert "WARNING" in stderr and "--no-auth: every program on this machine" in stderr
-    assert out == b"", "stdout stays empty in every transport"
     assert '"SELECT 1"' in (tmp_path / "audit.jsonl").read_text(encoding="utf-8"), "not the repo's own log"
+
+
+@pytest.mark.attack("http transport")
+def test_forwarded_header_does_not_change_the_client_address(tmp_path):
+    """uvicorn believes X-Forwarded-For from loopback by default: a new address for every guess
+    escaped the lockout and wrote made-up addresses into the audit log."""
+    env = {"SQLITE_MCP_HTTP_TOKEN": TOKEN, "FORWARDED_ALLOW_IPS": "*"}
+    with _live([], env, tmp_path) as port:
+        guesser = Client(port, token=TOKEN[::-1])
+        statuses = [
+            guesser.raw(b"{}", headers={"X-Forwarded-For": f"10.0.0.{i}", "X-Forwarded-Proto": "https"})[0]
+            for i in range(7)
+        ]
+    assert statuses == [401] * 5 + [429] * 2
+    lines = (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    assert {json.loads(line)["client"] for line in lines} == {"127.0.0.1"}
 
 
 def test_token_flag_does_not_exist(tmp_path):
