@@ -4,10 +4,10 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 
 ## Morning summary  (rewrite every iteration)
 
+- **Tonight's backlog is finished**, final review included.
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; v0.3.0 was not merged when tonight
-  started), 18 commits, pushed; CI on the last checked push (`d4e7ee2`, includes M3): pass. The M4 push was still to be
-  checked when iteration 9 ended (command below).
-- Tests: 1928 passed (mcp 2.3.0), 1923 passed and 5 skipped (mcp 1.30.0); attack cases: 1182, leaked: 0; ruff, ruff format, mypy,
+  started), 20 commits, pushed; CI on the final review's code (`bc9804f`): pass on all ten jobs. The last commit only updates this file.
+- Tests: 1997 passed (mcp 2.3.0), 1992 passed and 5 skipped (mcp 1.30.0); attack cases: 1240, leaked: 0; ruff, ruff format, mypy,
   `bench --check` clean.
 - **Detector, held-out (first run, detector frozen): 8.9 % detection (7 of 79), 1.7 % false positives (2 of 116).** This
   is the headline figure. After tuning with those misses in view: 46.8 % (37 of 79) and the same 2 false positives, which is
@@ -20,8 +20,12 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
   M1d (HTTP needs a token on loopback too; `--no-auth` for local tests). M1 is complete. M2a (held-out corpus and its first measurement),
   M2b (detector extended, reported separately). M2 is complete. M3 (LLM red-team harness, experimental:
   tested with scripted attackers, never run with a real model). M4 (documentation checked against the code, `docs/pr-night3.md`).
-  Next: the final adversarial review.
+  Final review: fixed a lockout bypass through `X-Forwarded-For`, more ways for a secret to reach the audit log, MCP background
+  tasks going around the proxy's checks, and upstream text the proxy scan did not read.
 - Needs Krishang:
+  0. **Do not release `overnight-2026-12-17` (v0.3.0) without tonight's branch.** The final review found a bug that is in that
+     branch too: over HTTP, any program on the machine could send `X-Forwarded-For` to escape the lockout after failed tokens and
+     to put invented client addresses into the audit log. It does not reveal the token. Fixed on tonight's branch only.
   1. There is no PR for v0.3.0 yet: `overnight-2026-12-17` is pushed but `gh pr list` shows only PR 1 (merged). Tonight's
      branch stacks on it. Open that PR first (text: `docs/pr-v0.3.0.md`) and then tonight's (`docs/pr-night3.md`), or one
      PR for both into `main`.
@@ -57,6 +61,10 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
      extra to the install step in `ci.yml` (they use a fake network). I left the workflow alone.
   13. M4: `docs/pr-v0.3.0.md` describes the older branch, so three of its notes (no token on loopback, whole environment to
      the upstream, results not scanned) no longer hold after tonight. `docs/pr-night3.md` says so.
+  14. Final review: the proxy now refuses MCP background tasks (`task` in a call, `tasks/*`) and any `tools/call` parameter besides
+     `name`, `arguments` and `_meta`. Supporting tasks would mean capping, scanning and auditing `tasks/result` as well.
+  15. Final review: the server ignores `X-Forwarded-For`, also from a reverse proxy you trust, so everyone behind one shares a
+     lockout (SECURITY said so already). A setting for trusted proxies would be a new feature.
 - How to review (cmd.exe):
 
 ```bat
@@ -193,3 +201,13 @@ regenerated without any change, and a wheel built from the tree contains the new
 `tests/test_docs.py` (15 tests, no attack cases): names, links and options in the docs must exist, the transcript must be
 current. No file under `src` changed. Mutation check: 12 mutants on temp copies, all caught (`overnight/mut-m4.txt`). Gate
 green in 314 s under both SDKs. Next: the final adversarial review.
+
+### Iteration 10: final adversarial review (2026-12-25, 15:49 to about 16:15 IST)
+
+CI for the M4 push passed. Probed M1 to M3 against the real modules and processes, then fixed what was reproduced: `http_transport.py`
+(`proxy_headers=False`), `redaction.py`, `audit.py` and `tools.py` (nested and JSON-text secrets, more names, invisible characters,
+redaction before every clip), `proxy_relay.py` and `proxy_guard.py` (tasks, call parameters, `serverInfo`), `proxy_scan.py`
+(damaged, UTF-16 and loosely encoded blobs, `isError`). The proxy environment, the bind check and the harness held. Tests: 69 new, 58 of them attack
+cases, in the existing files; `test_no_auth_serves_loopback_and_warns_on_stderr` was refactored onto a shared helper with the same
+assertions. Docs: SECURITY, CHANGELOG, README, ARCHITECTURE, `docs/pr-night3.md`. Mutation check: 30 mutants on temp copies, 4 survived
+at first, all caught after new tests (`overnight/mut-final3.txt`). Gate green in 308 s under both SDKs.
