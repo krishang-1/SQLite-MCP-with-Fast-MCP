@@ -107,10 +107,11 @@ Clients send the token as `Authorization: Bearer <token>`. In Claude Code, for e
 | `--host` | `127.0.0.1` | Bind address. Anything but loopback also needs `--allow-remote` and a token |
 | `--port` | `8765` | Port |
 | `--allow-remote` | off | Permit a non-loopback `--host` |
+| `--no-auth` | off | Serve without a token. Loopback only, and never together with `--allow-remote` or a configured token |
 | `SQLITE_MCP_HTTP_TOKEN_FILE` | unset | File holding the bearer token (32-512 printable ASCII characters; UTF-8 or UTF-16 file, as PowerShell writes it) |
 | `SQLITE_MCP_HTTP_TOKEN` | unset | The token itself, if a file is not practical. Set one of the two, not both |
 
-There is deliberately no `--token` flag: a command line is visible to every user of the machine. The token is never accepted in the URL either, not even when correct. On loopback the token is optional, and without one any program on this machine can call the tools; Host and Origin checks still stop web pages in a browser. Set a token anyway if other people use the machine.
+There is deliberately no `--token` flag: a command line is visible to every user of the machine. The token is never accepted in the URL either, not even when correct. The token is required on loopback too: without one the server refuses to start. `--no-auth` switches it off for a quick local test. It prints a warning to stderr, because any program on this machine, under any account, can then call the tools; Host and Origin checks still stop web pages in a browser, and requests from other machines are refused (403).
 
 Before the SDK sees a request, the server refuses: credentials in the query string (400), duplicate `Host` or `Authorization` headers (400), a `Host` that does not name this server (421) or a foreign `Origin` (403), both against DNS rebinding, a missing or wrong token (401, audited), bodies over 256 KB (413), and any request from a client address that sent five bad tokens within a minute (429, until those failures are a minute old, even with the right token). Behind those checks the same guardrails apply as over stdio, and every tool call is audited the same way.
 
@@ -316,7 +317,7 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 1039 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 1111 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
 
 ## License
 

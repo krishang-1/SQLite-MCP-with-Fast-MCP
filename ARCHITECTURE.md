@@ -60,12 +60,12 @@ sequenceDiagram
     participant L as audit.py
     participant K as SDK streamable HTTP app
     participant T as tools.py (as over stdio)
-    Note over G: at startup: check_bind refuses a non-loopback bind<br/>without a token and --allow-remote
+    Note over G: at startup: check_bind refuses to listen without a token<br/>(loopback only: or --no-auth), and beyond loopback without --allow-remote
     C->>G: POST /mcp
     G->>G: no credentials in the URL, one Host, one Authorization
     G->>G: Host names this server, Origin (if any) is this server
     G->>G: address (IPv6: its /64) locked out? then 429, no token comparison
-    G->>G: bearer token, constant-time compare of SHA-256 digests
+    G->>G: bearer token, constant-time compare of SHA-256 digests<br/>(--no-auth: client address must be loopback instead)
     G-->>L: 401 and every other refusal, with client address
     G->>G: body at most 256 KB, declared and streamed
     G->>K: the buffered request
@@ -160,6 +160,7 @@ sequenceDiagram
 | The upstream's environment is an allowlist of names | Inheriting everything and stripping secret-looking names would miss any secret with an ordinary name. A name list in the policy is explicit, reviewable and holds no values. |
 | The proxy's marker is a content block, not a change to the result's data | The server can put its marker inside its own JSON; the proxy cannot do that to another server's text or `structuredContent` without breaking it. A first block of its own works for every result, and an upstream can only imitate it further down. |
 | The proxy unescapes JSON-like text instead of parsing it | A parser drops repeated keys and gives up on JSON inside prose, one object per line or a cut-off result. Splitting at quotes and resolving escapes covers those too, in linear time. |
+| HTTP without a token needs `--no-auth`, on loopback too | "Only this machine" still means every program and account on it. A missing or empty variable should stop the server, not open it, so running open takes a flag that nothing else implies. |
 | Lockout is checked before the token is compared | A locked-out address learns nothing more, not even that a guess was right. |
 
 Problems found on the way and how they were fixed are in [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).

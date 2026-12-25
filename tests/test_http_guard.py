@@ -23,6 +23,7 @@ from sqlite_mcp_guard.http_guard import (
     default_hosts,
     default_origins,
     is_loopback,
+    is_loopback_client,
     load_token,
 )
 
@@ -77,6 +78,7 @@ def _serve(token: str | None, *, max_body: int = 1024, limiter: FailureLimiter |
         allowed_origins=default_origins(port),
         max_body_bytes=max_body,
         limiter=limiter or FailureLimiter(max_failures=3, window_s=60),
+        no_auth=token is None,
     )
     app = HttpGuard(
         stub, config, lambda reason, client, status: running.refusals.append((reason, client, status))
@@ -134,8 +136,25 @@ def test_unrelated_query_parameters_are_fine(srv):
     assert srv.request(path="/mcp?session=1")[0] == 200
 
 
-def test_without_a_token_configured_auth_is_not_required(open_srv):
+def test_no_auth_serves_loopback_clients_without_a_token(open_srv):
     assert open_srv.request(token=None)[0] == 200
+
+
+@pytest.mark.attack("http auth")
+@pytest.mark.parametrize(
+    ("host", "origin", "path", "expected"),
+    [
+        ("evil.example:{port}", None, "/mcp", 421),
+        (None, "http://evil.example", "/mcp", 403),
+        (None, None, "/mcp?token=x", 400),
+    ],
+    ids=["rebinding", "foreign-origin", "credential-in-url"],
+)
+def test_no_auth_switches_off_only_the_token(open_srv, host, origin, path, expected):
+    host = host.format(port=open_srv.port) if host else None
+    headers = {"Origin": origin} if origin else {}
+    assert open_srv.request(host=host, headers=headers, path=path, token=None)[0] == expected
+    assert open_srv.reached == []
 
 
 # ------------------------------------------------------------------- attacks
@@ -278,9 +297,47 @@ def test_lockout_expires_and_the_table_is_bounded():
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.5.5.5", "::1", "[::1]", "localhost"])
-def test_loopback_binds_need_nothing(host):
+def test_loopback_binds_need_only_a_token_or_no_auth(host):
     assert is_loopback(host)
-    check_bind(host, token=None, allow_remote=False)
+    check_bind(host, token=TOKEN, allow_remote=False)
+    check_bind(host, token=None, allow_remote=False, no_auth=True)
+
+
+@pytest.mark.attack("http exposure")
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
+@pytest.mark.parametrize("allow", [False, True])
+def test_loopback_bind_without_a_token_is_refused(host, allow):
+    with pytest.raises(HttpConfigError, match=r"needs a bearer token.*--no-auth"):
+        check_bind(host, token=None, allow_remote=allow)
+
+
+@pytest.mark.attack("http exposure")
+@pytest.mark.parametrize("allow", [False, True])
+@pytest.mark.parametrize("token", [None, TOKEN])
+@pytest.mark.parametrize(
+    "host",
+    ["0.0.0.0", "::", "", "0", "[::]", "::ffff:0.0.0.0", "192.168.1.5", "fe80::1", "localhost.", "127.1",
+     "localhost.evil.example", "127.0.0.1.evil.example"],
+)  # fmt: skip
+def test_no_auth_is_refused_beyond_loopback_whatever_else_is_set(host, token, allow):
+    with pytest.raises(HttpConfigError, match="only on loopback"):
+        check_bind(host, token=token, allow_remote=allow, no_auth=True)
+
+
+@pytest.mark.attack("http exposure")
+def test_no_auth_does_not_combine_with_allow_remote_or_a_token():
+    with pytest.raises(HttpConfigError, match="--allow-remote"):
+        check_bind("127.0.0.1", token=None, allow_remote=True, no_auth=True)
+    with pytest.raises(HttpConfigError, match="a token is configured") as caught:
+        check_bind("127.0.0.1", token=TOKEN, allow_remote=False, no_auth=True)
+    assert TOKEN not in str(caught.value)
+
+
+@pytest.mark.attack("http auth")
+@pytest.mark.parametrize(("token", "no_auth"), [(None, False), (TOKEN, True)])
+def test_guard_cannot_be_built_open_by_accident(token, no_auth):
+    with pytest.raises(HttpConfigError, match="exactly one"):
+        HttpGuardConfig(token=token, allowed_hosts=frozenset(), allowed_origins=frozenset(), no_auth=no_auth)
 
 
 @pytest.mark.attack("http exposure")
@@ -368,16 +425,17 @@ def _asgi_status(guard: HttpGuard, headers: list[tuple[str, str]], client: str =
     return sent[0]["status"]
 
 
-def _direct_guard(refusals: list | None = None) -> HttpGuard:
+def _direct_guard(refusals: list | None = None, token: str | None = TOKEN) -> HttpGuard:
     async def stub(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
     config = HttpGuardConfig(
-        token=TOKEN,
+        token=token,
         allowed_hosts=frozenset({"127.0.0.1:1"}),
         allowed_origins=frozenset({"http://127.0.0.1:1"}),
         limiter=FailureLimiter(max_failures=3, window_s=60),
+        no_auth=token is None,
     )
     sink = (lambda *a: refusals.append(a)) if refusals is not None else (lambda *a: None)
     return HttpGuard(stub, config, sink)
@@ -394,6 +452,23 @@ def test_ipv6_client_cannot_dodge_the_lockout_by_rotating_addresses_in_its_64():
     statuses = [_asgi_status(guard, _BAD, f"2001:db8:1:2::{i:x}") for i in range(1, 7)]
     assert statuses == [401, 401, 401, 429, 429, 429]
     assert _asgi_status(guard, _GOOD, "2001:db8:1:2:ffff::1") == 429
+
+
+@pytest.mark.attack("http exposure")
+@pytest.mark.parametrize(
+    "client", ["203.0.113.7", "192.168.1.5", "fe80::1%3", "::ffff:192.168.1.5", "unknown", "localhost", ""]
+)
+def test_no_auth_refuses_clients_from_other_machines(client):
+    """``localhost`` in a hosts file can name another interface: the peer address decides."""
+    refusals: list = []
+    assert _asgi_status(_direct_guard(refusals, token=None), [_HOST], client) == 403
+    assert [r[1:] for r in refusals] == [(client, 403)]
+
+
+@pytest.mark.parametrize("client", ["127.0.0.1", "127.8.8.8", "::1", "::1%1", "::ffff:127.0.0.1"])
+def test_no_auth_serves_every_form_of_a_loopback_client(client):
+    assert is_loopback_client(client)
+    assert _asgi_status(_direct_guard(token=None), [_HOST], client) == 200
 
 
 def test_lockout_of_one_64_leaves_other_clients_alone():

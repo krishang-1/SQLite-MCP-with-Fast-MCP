@@ -259,17 +259,20 @@ def test_attack_corpus_sample_is_refused_over_http(srv):
 # ------------------------------------------------------------ startup refusals
 
 
-def _start(args: list[str], env_extra: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess:
-    env = {
-        "SQLITE_MCP_DB": str(tmp_path / "x.db"),
-        "SQLITE_MCP_AUDIT": str(tmp_path / "audit.jsonl"),
+def _env(env_extra: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    return {
+        "SQLITE_MCP_DB_PATH": str(tmp_path / "x.db"),
+        "SQLITE_MCP_AUDIT_PATH": str(tmp_path / "audit.jsonl"),
         "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
         "PYTHONPATH": os.environ.get("PYTHONPATH", ""),  # so a mutation copy tests its own source
         **env_extra,
     }
+
+
+def _start(args: list[str], env_extra: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-m", "sqlite_mcp_guard", "--transport", "http", *args],
-        env=env,
+        env=_env(env_extra, tmp_path),
         capture_output=True,
         text=True,
         timeout=60,
@@ -285,8 +288,23 @@ def _start(args: list[str], env_extra: dict[str, str], tmp_path: Path) -> subpro
         (["--host", "0.0.0.0", "--allow-remote"], {}, "without an auth token"),
         (["--host", "0.0.0.0"], {"SQLITE_MCP_HTTP_TOKEN": "z" * 40}, "without --allow-remote"),
         ([], {"SQLITE_MCP_HTTP_TOKEN": "short"}, "must be 32-512 characters"),
+        ([], {}, "needs a bearer token"),
+        ([], {"SQLITE_MCP_HTTP_TOKEN": ""}, "needs a bearer token"),
+        (["--host", "0.0.0.0", "--no-auth"], {}, "--no-auth works only on loopback"),
+        (["--host", "0.0.0.0", "--no-auth", "--allow-remote"], {}, "--no-auth works only on loopback"),
+        (["--no-auth"], {"SQLITE_MCP_HTTP_TOKEN": "z" * 40}, "a token is configured"),
     ],
-    ids=["remote-bare", "remote-no-token", "remote-no-flag", "short-token"],
+    ids=[
+        "remote-bare",
+        "remote-no-token",
+        "remote-no-flag",
+        "short-token",
+        "loopback-no-token",
+        "empty-token",
+        "no-auth-remote",
+        "no-auth-remote-flag",
+        "no-auth-with-token",
+    ],
 )
 def test_unsafe_http_configs_refuse_to_start(tmp_path, args, env, message):
     proc = _start(args, env, tmp_path)
@@ -295,6 +313,49 @@ def test_unsafe_http_configs_refuse_to_start(tmp_path, args, env, message):
     assert message in proc.stderr
     assert "Traceback" not in proc.stderr, "a config refusal is a clean exit, not a crash"
     assert proc.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--no"], "unrecognized arguments"),
+        (["--no-auth", "--transport", "stdio"], "only to --transport http"),
+    ],
+    ids=["abbreviated", "with-stdio"],
+)
+def test_no_auth_must_be_spelled_out_and_needs_http(tmp_path, args, message):
+    proc = _start(args, {}, tmp_path)
+    assert proc.returncode == 2
+    assert message in proc.stderr
+
+
+def test_no_auth_serves_loopback_and_warns_on_stderr(tmp_path):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = _env({}, tmp_path)
+    cmd = [sys.executable, "-m", "sqlite_mcp_guard", "--transport", "http", "--port", str(port), "--no-auth"]
+    with (tmp_path / "err.txt").open("wb") as err:
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=err)
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                assert proc.poll() is None and time.monotonic() < deadline, "server did not start"
+                time.sleep(0.1)
+        client = Client(port, token=None)
+        client.initialize()
+        assert not client.call("query_readonly", {"sql": "SELECT 1"}).get("isError")
+    finally:
+        proc.kill()
+        out, _ = proc.communicate(timeout=10)
+    stderr = (tmp_path / "err.txt").read_text(encoding="utf-8")
+    assert "WARNING" in stderr and "--no-auth: every program on this machine" in stderr
+    assert out == b"", "stdout stays empty in every transport"
+    assert '"SELECT 1"' in (tmp_path / "audit.jsonl").read_text(encoding="utf-8"), "not the repo's own log"
 
 
 def test_token_flag_does_not_exist(tmp_path):

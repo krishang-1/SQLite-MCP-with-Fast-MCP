@@ -51,6 +51,7 @@ def build_app(
     port: int,
     token: str | None,
     limiter: FailureLimiter | None = None,
+    no_auth: bool = False,
 ) -> ASGIApp:
     if token is not None:
         # The token may be any printable ASCII, so the token-shape rule alone could miss it.
@@ -63,6 +64,7 @@ def build_app(
         allowed_hosts=hosts,
         allowed_origins=origins,
         limiter=limiter or FailureLimiter(),
+        no_auth=no_auth,
     )
     return HttpGuard(inner, config, audit_sink(tools.audit))
 
@@ -75,14 +77,15 @@ def serve(
     port: int,
     token: str | None,
     allow_remote: bool,
+    no_auth: bool = False,
 ) -> None:
     """Check the bind, then serve until interrupted. Raises ``HttpConfigError`` before listening."""
     import uvicorn
 
-    check_bind(host, token=token, allow_remote=allow_remote)
-    if token is None:
-        log.warning("HTTP transport without a token: any local process can call the tools")
-    app = build_app(server, tools, host=host, port=port, token=token)
+    check_bind(host, token=token, allow_remote=allow_remote, no_auth=no_auth)
+    if no_auth:
+        log.warning("--no-auth: every program on this machine, under any account, can call the tools")
+    app = build_app(server, tools, host=host, port=port, token=token, no_auth=no_auth)
     log.info("listening on http://%s:%d/mcp (auth: %s)", host, port, "bearer" if token else "none")
     config: Any = uvicorn.Config(
         app, host=host.strip("[]"), port=port, log_config=None, access_log=False, lifespan="on"

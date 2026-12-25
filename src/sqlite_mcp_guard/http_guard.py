@@ -16,6 +16,7 @@ Order matters and is fixed:
 4. A client address (an IPv6 client's whole /64) that has failed authentication too often is
    locked out *before* its token is compared, so guessing gets no answers while locked out.
 5. The bearer token is compared in constant time, as fixed-size digests so its length is hidden.
+   With ``--no-auth`` there is no token; the client address must then be a loopback one.
 6. The body is read in full up to a limit before the SDK sees it, so an oversized or endless
    body costs us at most the limit.
 
@@ -76,9 +77,40 @@ def is_loopback(host: str) -> bool:
         return False  # a host name other than localhost could resolve anywhere
 
 
-def check_bind(host: str, *, token: str | None, allow_remote: bool) -> None:
-    """Refuse to listen beyond loopback unless the operator asked for it twice: a token and a flag."""
+def is_loopback_client(client: str) -> bool:
+    """Whether a peer address is this machine. Unlike ``is_loopback`` it accepts no names."""
+    try:
+        addr = ipaddress.ip_address(client)
+    except ValueError:
+        return False  # "unknown": without an address there is nothing to trust
+    mapped = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) else None
+    return (mapped or addr).is_loopback
+
+
+def check_bind(host: str, *, token: str | None, allow_remote: bool, no_auth: bool = False) -> None:
+    """Refuse to listen without a token, and beyond loopback without ``--allow-remote`` as well.
+
+    ``--no-auth`` is the one way to run without a token. It never combines with anything that
+    points the other way: a remote bind, ``--allow-remote``, or a configured token (an operator
+    who set one expects it to be checked).
+    """
+    if no_auth:
+        if not is_loopback(host):
+            raise HttpConfigError(f"--no-auth works only on loopback, not on {host!r}")
+        if allow_remote:
+            raise HttpConfigError("--no-auth cannot be combined with --allow-remote")
+        if token is not None:
+            raise HttpConfigError(
+                f"--no-auth was given but a token is configured; drop the flag or unset {TOKEN_ENV} "
+                f"and {TOKEN_FILE_ENV}"
+            )
+        return
     if is_loopback(host):
+        if token is None:
+            raise HttpConfigError(
+                f"the HTTP transport needs a bearer token: set {TOKEN_FILE_ENV} or {TOKEN_ENV}, or pass "
+                "--no-auth to let every program on this machine call the tools"
+            )
         return
     missing = [
         what
@@ -213,6 +245,12 @@ class HttpGuardConfig:
     allowed_origins: frozenset[str]
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
     limiter: FailureLimiter = field(default_factory=FailureLimiter)
+    no_auth: bool = False
+
+    def __post_init__(self) -> None:
+        # Fail closed: a token lost on the way here must be an error, never an open server.
+        if self.no_auth != (self.token is None):
+            raise HttpConfigError("exactly one of a token and no_auth is required")
 
 
 class _Refused(Exception):
@@ -284,7 +322,10 @@ class HttpGuard:
         if origin is not None and origin.lower() not in cfg.allowed_origins:
             raise _Refused(403, "Origin not allowed")
 
-        if cfg.token is None:
+        if cfg.token is None:  # only with no_auth, see HttpGuardConfig
+            # The bind check trusted the name "localhost"; a hosts file can point it elsewhere.
+            if not is_loopback_client(client):
+                raise _Refused(403, "without authentication only loopback clients are served")
             return
         key = lockout_key(client)
         if cfg.limiter.locked_out(key):

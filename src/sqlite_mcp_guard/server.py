@@ -275,6 +275,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="sqlite-mcp-guard",
         description="Guarded SQLite MCP server. The HTTP token comes from "
         f"{TOKEN_ENV} or {TOKEN_FILE_ENV}, never from the command line.",
+        # Flags that open the server up must be written out: no "--no" for "--no-auth".
+        allow_abbrev=False,
     )
     parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
     parser.add_argument("--host", default=DEFAULT_HOST, help="HTTP bind address (default: loopback)")
@@ -284,7 +286,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="permit a non-loopback --host; also requires a token",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="serve HTTP without a token; loopback only, every local program can then call the tools",
+    )
+    args = parser.parse_args(argv)
+    if args.no_auth and args.transport != "http":
+        parser.error("--no-auth applies only to --transport http")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -330,6 +340,7 @@ def main(argv: list[str] | None = None) -> None:
             port=args.port,
             token=token,
             allow_remote=args.allow_remote,
+            no_auth=args.no_auth,
         )
     except HttpConfigError as exc:
         log.error("refusing to start: %s", exc)

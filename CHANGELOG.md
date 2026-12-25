@@ -28,7 +28,7 @@ HTTP transport with its own front door, and a guard proxy that puts these guardr
   runs that decode to readable text the detector flags (at most 16 runs per cell are decoded), and an instruction split
   across the text columns of one row, reported once for the row with a `columns` list. Under `redact`, every text cell
   of such a row is withheld. Detection on the benchmark corpus went from 34 to 38 of 41, false positives stayed 0 of 65.
-- Opt-in streamable HTTP transport: `sqlite-mcp-guard --transport http [--host H] [--port P] [--allow-remote]`
+- Opt-in streamable HTTP transport: `sqlite-mcp-guard --transport http [--host H] [--port P] [--allow-remote] [--no-auth]`
   (default `127.0.0.1:8765`, endpoint `/mcp`), under both mcp 1.x and 2.x. The SDK's app sits behind `http_guard.py`,
   an ASGI middleware
   that refuses credentials in the query string, a `Host` or `Origin` that does not name this server (DNS rebinding),
@@ -39,7 +39,7 @@ HTTP transport with its own front door, and a guard proxy that puts these guardr
   there is no `--token` flag. The SDK's own DNS-rebinding check stays on behind the guard with the same host lists.
   uvicorn's access log is off.
   README, ARCHITECTURE and SECURITY describe the HTTP transport, its threat model and its limitations (no TLS, no auth
-  on loopback without a token, lockout shared behind a reverse proxy, no DNS name as an allowed `Host` yet).
+  with `--no-auth`, lockout shared behind a reverse proxy, no DNS name as an allowed `Host` yet).
 - Guard proxy policy and decisions: `proxy_policy.py` reads a proxy policy
   (`proxy.example.toml`) and `proxy_guard.py` decides what a proxy in front of another MCP server may pass on. Tools
   and arguments the policy does not name are hidden or refused; every argument has a length cap (4000 characters
@@ -145,6 +145,11 @@ shape that must stay unflagged.
   a proxied result's first content block must now read the second.
 - **Deeply nested JSON no longer stops the proxy.** Python's `json` raises `RecursionError` on about 100,000 nested
   brackets, which ended the relay. Messages nested deeper than 128 levels are now refused on both sides.
+- **HTTP needs a token on loopback too.** Without a token the server used to serve any program on the machine; it now
+  refuses to start. The new `--no-auth` flag restores the old behaviour for local tests: it prints a warning to stderr,
+  is refused on a non-loopback `--host`, with `--allow-remote`, with a configured token and over stdio, and serves only
+  loopback client addresses. Command-line options can no longer be abbreviated, so `--no` does not switch
+  authentication off. **Upgrade note:** set `SQLITE_MCP_HTTP_TOKEN_FILE` or `SQLITE_MCP_HTTP_TOKEN`, or add `--no-auth`.
 
 ### Documentation
 

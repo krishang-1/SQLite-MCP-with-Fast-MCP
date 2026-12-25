@@ -917,3 +917,44 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
   "caught" by an unrelated test, a timeout under load; re-run, it fails for the right reason (the proxy closes stdout).
 - **Trap (new):** a mutation run that prints only the failing test's name hides that kind of false catch. The script now
   prints the assertion line.
+
+### M1d: a token on loopback too, and `--no-auth`
+
+- **Finding (from the v0.3.0 review):** `--transport http` without a token served anyone who could reach `127.0.0.1`:
+  every program on the machine, under any account. A missing or misspelled variable (`SQLITE_MCP_HTTP_TOKEN=""`) gave
+  an open server and one warning line.
+- **Shape:** `check_bind` now refuses to listen without a token on any address. `--no-auth` is the only way to run
+  without one. It is refused on a non-loopback bind, with `--allow-remote`, with a configured token and with
+  `--transport stdio`, and it logs a warning to stderr.
+- **Decisions:**
+  - *`--no-auth` plus a token is an error, not "the flag wins".* An operator who set a token expects it to be checked;
+    either silent choice would surprise someone.
+  - *No environment variable for it.* Variables are inherited; switching authentication off should be visible in the
+    command that did it.
+  - *No abbreviations.* argparse accepts any unique prefix, so `--no` would have meant `--no-auth` (and `--allow`
+    already meant `--allow-remote`). `allow_abbrev=False` for the server's options; none of them was released yet.
+  - *The guard checks the peer as well.* `check_bind` trusts the name `localhost`, which a hosts file can point at
+    another interface. Without a token, `HttpGuard` serves only loopback peer addresses (403, audited). The peer check
+    accepts addresses only, not the name, and unwraps IPv4-mapped ones (`::ffff:127.0.0.1`).
+  - *`HttpGuardConfig` cannot be open by accident.* It raises unless exactly one of `token` and `no_auth` is set, so a
+    later code path that loses the token fails at start-up.
+- **Changed on purpose (tests):** `test_loopback_binds_need_nothing` asserted the old behaviour. It is now
+  `test_loopback_binds_need_only_a_token_or_no_auth`, next to an attack test that the bare bind is refused.
+  `test_without_a_token_configured_auth_is_not_required` became `test_no_auth_serves_loopback_clients_without_a_token`.
+- **Found on the way, fixed (test bug since N2b):** the start-up tests set `SQLITE_MCP_DB` and `SQLITE_MCP_AUDIT`, which
+  nothing reads (`config.py` reads `..._DB_PATH` and `..._AUDIT_PATH`). Their servers opened the repo's own
+  `incidents.db` and `audit.jsonl`. It never showed, because a server that refuses to start writes no audit entry. The new
+  live `--no-auth` test did write: two `SELECT 1` entries in a new `audit.jsonl` in the repo root, removed after checking
+  that it held nothing else; `incidents.db` was not modified. The names are fixed, and the live test asserts that its
+  entry is in the temporary log.
+- **Not covered:** a local port forwarder or reverse proxy in front of a `--no-auth` server makes every remote caller a
+  loopback peer. In SECURITY. The browser navigation noted in part a of the last review (a GET without `Origin`) now
+  gets 401, except under `--no-auth`.
+- **Mutation check on temp copies (`overnight/mut-m1d.txt`):** 13 mutants (loopback without a token allowed; `--no-auth`
+  allowed on a remote bind, with `--allow-remote`, over a token; guard open without either, or with both; any peer, or
+  a peer named `localhost`, served; no warning; flag dropped; flag implied by a missing token; flag accepted over stdio;
+  abbreviations on). All caught. Unwrapping mapped addresses was not mutated: this machine's Python 3.14 already
+  treats them as loopback itself, so the mutant would behave the same here.
+- **Gate:** ruff, format, mypy and `bench --check` clean; 1553 passed under mcp 1.30.0; under mcp 2.3.0 1552 of 1553,
+  and `test_stdout_carries_only_json_rpc` hit its 20 s read timeout with the CPU at 100 %; it passed in 5 s re-run on its
+  own. Attack cases: 1111 (72 new), 0 leaked.
