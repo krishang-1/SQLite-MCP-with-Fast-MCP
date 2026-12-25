@@ -5,8 +5,8 @@ Night 2's progress file (v0.3) is in git history (`git show overnight-2026-12-17
 ## Morning summary  (rewrite every iteration)
 
 - Branch: `overnight-2026-12-25` (based on `overnight-2026-12-17` at `e703e61`; the v0.3.0 PR is not merged,
-  `origin/main` is `f71b9c6`), 2 commits, pushed; CI on the M0 push: in progress at the start of iteration 2 (check
-  with the command below).
+  `origin/main` is `f71b9c6`), 3 commits, pushed; CI on the M0 push: pass. The M1a push (`ea190ed`) was still
+  running when iteration 2 ended (check with the command below).
 - Tests: 1270 collected. Full gate on a machine at 100 % CPU from other projects' jobs: 1268 passed under mcp 2.3.0
   and 1268 under mcp 1.30.0, the failures being timing tests only (the detector's 2 s bounds and one proxy
   elicitation case with a 20 s read timeout); those files plus the new test file (274 tests) then passed under both
