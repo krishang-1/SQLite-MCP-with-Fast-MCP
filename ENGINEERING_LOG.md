@@ -1066,3 +1066,26 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
 - **Lock file:** `uv lock` for the new extra also rewrote a few environment markers of existing packages; no version changed.
 - **Gate:** green in 279 s with the new file split into three parts: 1913 passed (mcp 2.3.0), 1908 passed and 5 skipped
   (mcp 1.30.0), 1182 attack cases, 0 leaked.
+
+### M4: documentation and the PR text
+
+- **Approach:** each milestone had updated the docs as it went, so this was an audit of them against the code: a script
+  resolved every test name, attack id, file, option and link, and the examples of misses in SECURITY were run through the detector.
+- **Found: the demo transcript was still the 0.2.0 recording.** The README's first link showed results without
+  `data_provenance`, the main change of 0.3.0. It is re-recorded, with a new step that reads the planted note 11.
+- **Found: the CHANGELOG's "Upgrade notes" described changes nobody upgrading would see** (HTTP and the proxy were never
+  released), while what a 0.2.0 user does see was not collected anywhere. There is a section for that now, taken from the diff
+  against `main`. It includes two changes that no entry had mentioned: the renamed top-level key in `incidents://`, and command-line
+  arguments that used to be ignored.
+- **SECURITY:** the detector's limits were one paragraph of about 30 lines. They are now a section with the held-out rate in the
+  first row and a list of what is not caught.
+- **`tests/test_docs.py` instead of a one-off check:** SECURITY names a test for every threat, and a renamed test would leave
+  a claim that nothing backs. It also compares the transcript with the current marker and detector reasons.
+- **Two mistakes in its first version:** three of the quoted misses were held-out samples or close to them, and tests must not
+  assert on those (M2a), so only the other examples are tested. And options were looked up in the test files too, so the file's
+  own strings vouched for a missing option. The test of the check itself caught that.
+- **Mutation check on temp copies (`overnight/mut-m4.txt`):** 12 mutants, all caught. The first run was void: the copy lacked
+  `LICENSE`, so the unmodified control failed as well. One mutant that survived renamed `test_no_auth_*` in one of the two files
+  that have such tests, so the claim in SECURITY still held; it was replaced by a glob that only one file matches.
+- **Gate:** green in 314 s: 1928 passed (mcp 2.3.0), 1923 passed and 5 skipped (mcp 1.30.0), 1182 attack cases, 0 leaked. No file
+  under `src` changed, and the regenerated benchmark is identical.

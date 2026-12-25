@@ -5,6 +5,20 @@
 From local demo towards something you could deploy: database text is treated and flagged as untrusted data, an opt-in
 HTTP transport with its own front door, and a guard proxy that puts these guardrails in front of any stdio MCP server.
 
+### Upgrading from 0.2.0
+
+Nothing in the policy file or the environment has to change. A program that reads the server's output should expect:
+
+- `query_readonly` results have a new first key, `data_provenance`, and `content_warnings` when a cell was flagged. Both count
+  towards the 8 KB cap, so slightly fewer rows can fit. The rows themselves are unchanged unless you choose `redact`.
+- In the `incidents://` resource, the top-level `warning` key is now `data_provenance`.
+- `propose_*` refuses reasons and notes that name a tool of this server or contain a token-shaped string.
+- Audit entries can contain `[redacted: ...]` in place of a secret. Old logs still verify; what they hold in clear stays.
+- The server now reads its command line. Extra arguments were ignored before and stop it now.
+
+The HTTP transport and the guard proxy are new in this version. Notes marked "earlier commits" below matter only to someone
+who ran them from the development branch.
+
 ### Added
 
 - Query results and the `incidents://` resource start with a fixed `data_provenance` marker saying that the values are
@@ -139,7 +153,7 @@ shape that must stay unflagged.
   (`PATH`, `SYSTEMROOT`, `TEMP`, `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and the like, `proxy_env.py`) plus
   the names listed in the new `[upstream] env` policy setting. Names must be plain identifiers (no wildcards, no
   duplicates ignoring case, at most 64), are matched without case on Windows and exactly elsewhere, and a listed name
-  the proxy does not have is reported on stderr. **Upgrade note:** an upstream that relied on inherited variables
+  the proxy does not have is reported on stderr. **Earlier commits:** an upstream that relied on inherited variables
   (this server's `SQLITE_MCP_DB_PATH`, an API key) needs them listed under `[upstream] env`.
 - **The proxy scans what the upstream sends.** Results, tool definitions, server `instructions` and error messages of
   tool calls go through the injection detector (`proxy_scan.py`), including text escaped inside JSON, split over
@@ -147,7 +161,7 @@ shape that must stay unflagged.
   content block: the `data_provenance` marker and any `content_warnings`, which are audited too. A flagged tool
   definition carries a warning in its description. The new `[proxy] suspicious_content = "redact"` withholds flagged
   text and hides flagged tools instead; the default is `"warn"`, because the scan has false alarms. The benchmark
-  measures detection and false positives on a new corpus (`proxy_corpus.py`). **Upgrade note:** a program that reads
+  measures detection and false positives on a new corpus (`proxy_corpus.py`). **Earlier commits:** a program that reads
   a proxied result's first content block must now read the second.
 - **The injection detector now has a held-out measurement, and it is low.** 79 injections and 116 benign texts
   (`heldout_corpus.py`) were written while the detector was frozen, in styles the tuning corpus does not use, and
@@ -170,10 +184,14 @@ shape that must stay unflagged.
   refuses to start. The new `--no-auth` flag restores the old behaviour for local tests: it prints a warning to stderr,
   is refused on a non-loopback `--host`, with `--allow-remote`, with a configured token and over stdio, and serves only
   loopback client addresses. Command-line options can no longer be abbreviated, so `--no` does not switch
-  authentication off. **Upgrade note:** set `SQLITE_MCP_HTTP_TOKEN_FILE` or `SQLITE_MCP_HTTP_TOKEN`, or add `--no-auth`.
+  authentication off. **Earlier commits:** set `SQLITE_MCP_HTTP_TOKEN_FILE` or `SQLITE_MCP_HTTP_TOKEN`, or add `--no-auth`.
 
 ### Documentation
 
+- SECURITY has a section on what the injection detector looks for and what it misses, with the held-out rate first.
+- The [demo transcript](docs/demo-transcript.md) was still the 0.2.0 recording. It is re-recorded and now includes the
+  planted injection in the demo data. `tests/test_docs.py` checks that it shows the current markers, and that the tests,
+  attack ids, files, links and options named in the documentation exist.
 - README: where Claude Desktop keeps its config file for the installer and the Microsoft Store builds, how to open it
   with Settings > Developer > Edit Config, and to merge the `mcpServers` entry into the existing file with Claude Desktop fully quit.
 

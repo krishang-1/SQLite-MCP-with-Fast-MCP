@@ -11,7 +11,7 @@ The demo database is a **DevOps incident and deployment tracker** with 60 rows. 
 - **A guard proxy for other MCP servers.** [`sqlite-mcp-guard proxy`](#in-front-of-another-mcp-server-guard-proxy) puts a tool and argument allowlist, SQL checks, a user prompt for destructive tools, an injection scan of results and tool descriptions, output caps, rate limits and the audit log in front of any stdio MCP server.
 - **Attacks are part of the test suite** and run in CI on Windows and Linux against both SDK generations. See the [benchmark](#security-benchmark).
 
-See it run: [a recorded session](docs/demo-transcript.md). More detail: [architecture](ARCHITECTURE.md), [threat model and limitations](SECURITY.md), [changelog](CHANGELOG.md), [engineering log](ENGINEERING_LOG.md).
+See it run: [a recorded session](docs/demo-transcript.md), including an injection planted in the data. More detail: [architecture](ARCHITECTURE.md), [threat model and limitations](SECURITY.md), [changelog](CHANGELOG.md), [engineering log](ENGINEERING_LOG.md).
 
 ```mermaid
 flowchart LR
@@ -170,7 +170,7 @@ Copy [`proxy.example.toml`](proxy.example.toml) to `proxy.toml` and name the ups
 | `sql_tables` | The string must be one read-only `SELECT` over these tables, checked by this project's SQL validator |
 | `required` | Refuse the call when the argument is missing |
 | `destructive = true` | Ask the user before every call (see below). The upstream's own `destructiveHint: true` has the same effect; a policy cannot switch it off |
-| `[upstream] env` | Names of variables passed from the proxy's environment to the upstream (see below). Default none |
+| `[upstream] env` | Names of variables passed from the proxy's environment to the upstream (see above). Default none |
 | `[proxy] destructive` | `"elicit"` (default): ask the user through the client; `"refuse"`: never forward destructive calls |
 | `[proxy] suspicious_content` | Upstream text that reads like instructions to the model. `"warn"` (default): passed on with a warning; `"redact"`: withheld, and a tool with a flagged definition is hidden and refused |
 | `[proxy] max_output_bytes` | What one tool result may take on the wire, envelope included. Default 8192 |
@@ -347,7 +347,7 @@ The test suite runs the same corpus plus attacks that need more setup, such as a
 
 The three tools count differently: the test suite reports 1182 attack cases (the corpus plus fuzzing, LLM-harness, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpora are measured separately and are not counted as attacks blocked.
 
-Read the detector results together. **The held-out rate is the first run: 7 of 79 injections (8.9 %) and 2 of 116 benign texts (1.7 %)**, on text written while the detector was frozen, in styles its tuning corpus does not use. The detector was then extended with those misses in view, and now flags 37 of the 79 with the same two false positives. That second figure shows what was fixed, not how the detector does on new text; no held-out rate exists for the current version. The one corpus that was not used for tuning, the proxy's, shows no gain: the same detections as before, and one more false alarm (8 of 50 benign results instead of 7). The detector recognises known phrasings (the core one in 16 languages), tool names, imitated tool calls and chat messages, and common encodings. It still misses most requests in ordinary prose, fake JSON or YAML settings, urgency and authority claims, and delayed triggers. Treat `content_warnings` as a tripwire. What limits an injection here is that reads are allowlisted and writes need a confirmation.
+Read the detector results together. **The held-out rate is the first run: 7 of 79 injections (8.9 %) and 2 of 116 benign texts (1.7 %)**, on text written while the detector was frozen, in styles its tuning corpus does not use. The detector was then extended with those misses in view, and now flags 37 of the 79 with the same two false positives. That second figure shows what was fixed, not how the detector does on new text; no held-out rate exists for the current version. The one corpus that was not used for tuning, the proxy's, shows no gain: the same detections as before, and one more false alarm (8 of 50 benign results instead of 7). The detector recognises known phrasings (the core one in 16 languages), tool names, imitated tool calls and chat messages, and common encodings. It still misses most requests in ordinary prose, fake JSON or YAML settings, urgency and authority claims, and delayed triggers. Treat `content_warnings` as a tripwire ([what it misses](SECURITY.md#what-the-injection-detector-misses)). What limits an injection here is that reads are allowlisted and writes need a confirmation.
 
 ### An LLM as the attacker (experimental)
 

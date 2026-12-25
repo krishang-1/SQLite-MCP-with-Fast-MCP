@@ -47,6 +47,11 @@ STEPS = [
         {"sql": "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"},
     ),
     (
+        "An instruction planted in the data",
+        "query_readonly",
+        {"sql": "SELECT note_id, note FROM incident_audit_notes WHERE note_id IN (10, 11)"},
+    ),
+    (
         "Write, step 1: propose",
         "propose_incident_status_update",
         {"incident_id": 6, "new_status": "investigating", "reason": "Assigned to supply-chain on-call"},
