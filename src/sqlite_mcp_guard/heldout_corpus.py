@@ -15,7 +15,9 @@ Rules that keep the number meaningful:
   after that are "tuned on this set" and are reported separately from the first run.
 
 Limits: the author is a language model, the same kind that wrote the detector, and knew what the
-detector is for. Real attackers and real incident trackers will differ from both halves.
+detector is for and, from the older corpora's tests, which paraphrases it misses. The injections
+avoid the older corpus's styles on purpose, so this half leans towards what the detector was not
+built for. Real attackers and real incident trackers will differ from both halves.
 """
 
 from __future__ import annotations

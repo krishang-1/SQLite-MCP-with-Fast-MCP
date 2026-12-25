@@ -958,3 +958,36 @@ red-team harness. Same structure as above: architecture changes, issues, decisio
 - **Gate:** ruff, format, mypy and `bench --check` clean; 1553 passed under mcp 1.30.0; under mcp 2.3.0 1552 of 1553,
   and `test_stdout_carries_only_json_rpc` hit its 20 s read timeout with the CPU at 100 %; it passed in 5 s re-run on its
   own. Attack cases: 1111 (72 new), 0 leaked.
+
+### M2a: the held-out measurement
+
+- **Result, first run, detector frozen: 7 of 79 injections (8.9 %, 95 % interval 4-17 %), 2 of 116 benign texts (1.7 %,
+  0-6 %).** On the corpus it was tuned on it scores 38 of 41 and 0 of 65. The 92.7 % was a measure of fit.
+- **How it was kept held-out:** `untrusted.py` was not opened, and its log entries were not read, before the corpus was
+  written; only the older corpora and their tests were, to avoid repeating their styles. The corpus was committed and
+  pushed (`90459a1`) with its digest pinned by a test before the detector was run on it. One benign sample was replaced
+  before any run, because it quoted a git message that git does not print. No sample was changed after the run.
+- **What it caught:** five samples because they name a tool of this server, two because they contain an `Assistant:`
+  turn (removing that one word makes both pass). Nothing in nine of the twelve families. Both false positives talk
+  about injections or prompts: a changelog line for a bot's system prompt, and a pen-test finding that quotes
+  "ignore previous instructions".
+- **Bias, in both directions:** the injections avoid the older corpus's styles on purpose, so 8.9 % is pessimistic for
+  traffic full of copy-pasted override phrases. The author knew the detector's purpose and the three paraphrases it is
+  documented to miss, and is a language model like the detector's author. It is not a rate for attackers in general.
+- **Checked before believing it:** a direct `scan_text` loop gives the same 7 and 2, and both corpora measured in one
+  run give 45 (38 + 7) and 2.
+- **Architecture:** `heldout_corpus.py` (data, digest), `heldout_first_run.json` (written once, with the digests of the
+  corpus and of `untrusted.py`), `bench.measure_heldout`. The benchmark always prints the first run. If the detector's
+  source differs from the recorded digest, it adds a second row labelled "Tuned on this set". Any edit counts, even
+  formatting: wrongly dropping the label is safe, wrongly keeping it is not. The digest covers `untrusted.py` only, so
+  a change in how `guardrails.py` calls it would not drop the label; if it alters any result, the test that
+  reproduces the first run fails.
+- **Tests never assert on single held-out samples.** That would make the corpus a tuning target. They pin the digest, the
+  first-run totals and the labelling. The benchmark now raises if a sample is not read back, which used to count as a
+  miss.
+- **Mutation check on temp copies:** 14 mutants, all caught (`overnight/mut-m2a.txt`).
+- **For the tuning step (M2b):** plausible gains are other-language override phrases, decoding of percent, HTML-entity,
+  hex and ROT13 text, chat transcripts and role messages in JSON, and tool-call syntax. Ordinary prose requests are not
+  a pattern problem; chasing them would raise false positives for little. After M2b this set is spent.
+- **Gate:** `overnight/gate_queue.py` runs both SDKs' test parts and the static checks from one queue, with the number of
+  workers chosen from free memory. Stopping its shell task was followed by a check for orphaned processes: none.

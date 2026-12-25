@@ -143,6 +143,12 @@ shape that must stay unflagged.
   text and hides flagged tools instead; the default is `"warn"`, because the scan has false alarms. The benchmark
   measures detection and false positives on a new corpus (`proxy_corpus.py`). **Upgrade note:** a program that reads
   a proxied result's first content block must now read the second.
+- **The injection detector now has a held-out measurement, and it is low.** 79 injections and 116 benign texts
+  (`heldout_corpus.py`) were written while the detector was frozen, in styles the tuning corpus does not use, and
+  committed before the first run. The detector flagged 7 of 79 injections (8.9 %) and 2 of 116 benign texts (1.7 %);
+  its 38 of 41 is on the corpus it was tuned on. The benchmark reports both, with 95 % intervals and a table per
+  family. The first run is kept in `heldout_first_run.json` with the digests of the corpus and the detector: if the
+  detector changes, later results are labelled "tuned on this set". The detector itself is unchanged.
 - **Deeply nested JSON no longer stops the proxy.** Python's `json` raises `RecursionError` on about 100,000 nested
   brackets, which ended the relay. Messages nested deeper than 128 levels are now refused on both sides.
 - **HTTP needs a token on loopback too.** Without a token the server used to serve any program on the machine; it now

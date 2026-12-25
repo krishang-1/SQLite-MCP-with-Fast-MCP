@@ -131,7 +131,8 @@ sequenceDiagram
 | `redaction.py` | Secrets withheld from audit entries before they are hashed |
 | `audit_cli.py` | `sqlite-mcp-audit verify` and `report` |
 | `attack_corpus.py`, `bench.py`, `redteam.py` | The attacks, the benchmark that runs them, and the replay over stdio |
-| `injection_corpus.py` | Injection and benign texts for the detector's detection and false-positive rates in the benchmark |
+| `injection_corpus.py` | Injection and benign texts the detector was tuned on, for the detector's detection and false-positive rates in the benchmark |
+| `heldout_corpus.py`, `heldout_first_run.json` | Texts written while the detector was frozen, and what it scored the first time it saw them. Never used for tuning; the server does not import them |
 | `seed.py` | Demo database |
 
 ## Adding a write action

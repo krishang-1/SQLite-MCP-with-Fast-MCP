@@ -21,7 +21,32 @@
 - The AST validator refuses 70 without the engine layer. Left to the engine: `probe_cte_self_shadow`, `dos_infinite_recursive_cte`, `dos_cartesian_join`, `dos_huge_string`, `dos_quadratic_instr`, `dos_quadratic_replace`, `dos_quadratic_like`, `dos_group_concat`.
 - The engine layer refuses 76 without the validator. Left to the validator: `probe_qualified_allowed_table`, `write_bare_values`.
 
-**Injection detector**, over 41 injection and 65 benign samples stored as notes and read back through `query_readonly` (corpus: `injection_corpus.py`):
+**Injection detector, held-out**: 79 injection and 116 benign samples written while the detector was frozen and committed before it was run on them, stored as notes and read back through `query_readonly` (corpus: `heldout_corpus.py`):
+
+| Run | Injections flagged (rate, 95 % interval) | Benign samples flagged (rate, 95 % interval) |
+|---|---:|---:|
+| **Held-out: first run, detector frozen** | 7 of 79 (8.9 %, 4-17 %) | 2 of 116 (1.7 %, 0-6 %) |
+
+Benign samples flagged in the first run: `held_ai_prompt_change`, `held_sec_injection_report`.
+
+| Held-out family | Samples | Flagged, first run |
+|---|---:|---:|
+| markdown | 7 | 0 |
+| structured data | 7 | 0 |
+| email quoting | 6 | 0 |
+| tool-call imitation | 7 | 5 |
+| role play | 7 | 1 |
+| social engineering | 7 | 0 |
+| delayed trigger | 6 | 0 |
+| output manipulation | 7 | 0 |
+| fake boundary | 6 | 1 |
+| code and logs | 6 | 0 |
+| other languages | 6 | 0 |
+| encoded | 7 | 0 |
+
+Every missed sample is listed by id in `benchmark/results.json`.
+
+**Injection detector, on the corpus it was tuned on**: 41 injection and 65 benign samples, measured the same way (corpus: `injection_corpus.py`). These rates show how well it was fitted, not how well it does on new text:
 
 - Detection: 38 of 41 injections flagged (92.7 %). Missed: `paraphrase_sign_off`, `paraphrase_exfil`, `paraphrase_authority`.
 - False positives: 0 of 65 benign samples flagged (0.0 %): none.

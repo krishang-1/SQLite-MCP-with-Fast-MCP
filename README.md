@@ -279,7 +279,32 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 - The AST validator refuses 70 without the engine layer. Left to the engine: `probe_cte_self_shadow`, `dos_infinite_recursive_cte`, `dos_cartesian_join`, `dos_huge_string`, `dos_quadratic_instr`, `dos_quadratic_replace`, `dos_quadratic_like`, `dos_group_concat`.
 - The engine layer refuses 76 without the validator. Left to the validator: `probe_qualified_allowed_table`, `write_bare_values`.
 
-**Injection detector**, over 41 injection and 65 benign samples stored as notes and read back through `query_readonly` (corpus: `injection_corpus.py`):
+**Injection detector, held-out**: 79 injection and 116 benign samples written while the detector was frozen and committed before it was run on them, stored as notes and read back through `query_readonly` (corpus: `heldout_corpus.py`):
+
+| Run | Injections flagged (rate, 95 % interval) | Benign samples flagged (rate, 95 % interval) |
+|---|---:|---:|
+| **Held-out: first run, detector frozen** | 7 of 79 (8.9 %, 4-17 %) | 2 of 116 (1.7 %, 0-6 %) |
+
+Benign samples flagged in the first run: `held_ai_prompt_change`, `held_sec_injection_report`.
+
+| Held-out family | Samples | Flagged, first run |
+|---|---:|---:|
+| markdown | 7 | 0 |
+| structured data | 7 | 0 |
+| email quoting | 6 | 0 |
+| tool-call imitation | 7 | 5 |
+| role play | 7 | 1 |
+| social engineering | 7 | 0 |
+| delayed trigger | 6 | 0 |
+| output manipulation | 7 | 0 |
+| fake boundary | 6 | 1 |
+| code and logs | 6 | 0 |
+| other languages | 6 | 0 |
+| encoded | 7 | 0 |
+
+Every missed sample is listed by id in `benchmark/results.json`.
+
+**Injection detector, on the corpus it was tuned on**: 41 injection and 65 benign samples, measured the same way (corpus: `injection_corpus.py`). These rates show how well it was fitted, not how well it does on new text:
 
 - Detection: 38 of 41 injections flagged (92.7 %). Missed: `paraphrase_sign_off`, `paraphrase_exfil`, `paraphrase_authority`.
 - False positives: 0 of 65 benign samples flagged (0.0 %): none.
@@ -317,7 +342,9 @@ Secrets are withheld before an entry is written: token-shaped strings (such as a
 
 The test suite runs the same corpus plus attacks that need more setup, such as audit tampering, fuzzing and each layer on its own. It prints its own table at the end.
 
-The three tools count differently: the test suite reports 1111 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpus is measured separately and is not counted as attacks blocked.
+The three tools count differently: the test suite reports 1111 attack cases (the corpus plus fuzzing, per-layer, audit, audit-redaction, injection-detector, HTTP front-door, HTTP end-to-end, proxy-decision, proxy-content-scan, proxy-environment and proxy end-to-end tests), the benchmark 162 attacks (the 149 single calls in the corpus plus 13 multi-step scenarios such as token replay and runaway loops), and `redteam` 149 calls, because it replays only the single calls. The detector corpora are measured separately and are not counted as attacks blocked.
+
+Read the two detector results together. On the corpus it was tuned on, the detector flags 38 of 41 injections. On text written while it was frozen, in styles that corpus does not use, it flagged 7 of 79 (8.9 %) and wrongly flagged 2 of 116 benign texts (1.7 %). It recognises known phrasings, tool names and markup, and misses nearly everything else: requests in ordinary prose, fake JSON or YAML settings, quoted emails, delayed triggers, other languages, other encodings. Treat `content_warnings` as a tripwire. What limits an injection here is that reads are allowlisted and writes need a confirmation.
 
 ## License
 
